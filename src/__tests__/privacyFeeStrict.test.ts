@@ -67,7 +67,7 @@ describe('strict fee reads', () => {
         policy: 1,
         aesKat: 'kat',
         pubkeyHashPrefix: '00',
-        at: devnet,
+        at: { ...devnet, address: A },
       })
     ).rejects.toThrow('Network fee unavailable');
   });

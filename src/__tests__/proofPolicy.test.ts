@@ -213,6 +213,7 @@ describe('key_switch under a key binding policy', () => {
     const privacy = new PrivacyNetworkService({} as never);
     const hfhe = vi.spyOn(privacy, 'buildHfheTransaction').mockResolvedValue({} as never);
     await privacy.buildKeySwitchTransaction({
+      at: { ...mainnet, address: A },
       from: A,
       nonce: 1,
       privateKey: 'sk',

@@ -82,18 +82,14 @@ import { mayHaveBroadcast } from 'src/services/network/txOutcome';
 import { cleanAmountInput, fromUnits, isValidAmount, toUnits } from 'src/utils/amount';
 import { isOctAddress, normalizeAddress, OCT_ADDRESS_LENGTH } from 'src/utils/octra/address';
 import { clampMemo, memoBytes, MEMO_INPUT_MAX_BYTES } from 'src/utils/octra/memo';
-import { proofPolicyFor, requireProofPolicy } from 'src/services/pvac/proofPolicy';
+import { requireProofPolicy } from 'src/services/pvac/proofPolicy';
 import {
-  generateEphemeralKeypair,
-  ecdhSharedSecret,
-  computePrivateTag,
-  computeClaimSecret,
-  computeClaimPub,
-  encryptPrivateAmount,
-  base64ToBytes,
-  bytesToBase64,
-  bytesToHex,
-} from 'src/services/crypto/PrivateCrypto';
+  privateSendAhead,
+  provePrivateSend,
+  provePrivateSendAhead,
+  readPrivateSend,
+  type PrivateSendRequest,
+} from 'src/services/privacy/privateSendProof';
 
 const PROOF_STEPS = [
   { id: 'setup', label: 'Key exchange + balance check', short: 'Setup' },
@@ -221,11 +217,13 @@ const SendScreen = () => {
   const [sendStage, setSendStage] = useState<SendStage>('form');
   const [outcome, setOutcome] = useState<SendOutcome | null>(null);
   const pollCancelledRef = useRef(false);
+  const reviewScopeRef = useRef<TxScope | null>(null);
 
   useMountEffect(() => {
     pollCancelledRef.current = false;
     return () => {
       pollCancelledRef.current = true;
+      privateSendAhead.cancel();
       if (proofTimerRef.current) clearInterval(proofTimerRef.current);
     };
   });
@@ -671,9 +669,35 @@ const SendScreen = () => {
     }
   };
 
+  const privateSendRequest = (
+    scope: TxScope,
+    ou: string,
+    to = singleAddress
+  ): PrivateSendRequest => {
+    let publicKey = activeWallet.publicKey;
+    if (!publicKey) {
+      cryptoManager.setPrivateKey(activeWallet.privateKey);
+      publicKey = cryptoManager.getPublicKey();
+    }
+    return {
+      scope,
+      to,
+      amountRaw: Number(toUnits(singleAmount, 6)),
+      ou,
+      privateKey: activeWallet.privateKey,
+      publicKey,
+    };
+  };
+
+  const closeReview = () => {
+    privateSendAhead.cancel();
+    setSendStage('form');
+  };
+
   const handlePrivateSend = async () => {
     // Read the network here rather than trusting the toggle: it can be older than a switch.
     if (!networkCapabilities(networkId).privacy) {
+      privateSendAhead.cancel();
       backToForm(
         new PlainError(t('toast.noPrivacyHere', { network: getNetworkConfig(networkId).name }))
       );
@@ -681,6 +705,7 @@ const SendScreen = () => {
       return;
     }
     if (!validateSingle()) {
+      privateSendAhead.cancel();
       sendInFlightRef.current = false;
       setSendStage('form');
       return;
@@ -704,30 +729,10 @@ const SendScreen = () => {
       const sendT0 = Date.now();
       setProofStep(0);
       const amountRaw = Number(toUnits(singleAmount, 6));
-      logger.debug(`[PrivateSend] amountRaw=${amountRaw}`);
-
-      logger.debug('[PrivateSend] starting PVAC init + network fetch in parallel...');
+      const request = privateSendRequest(scope, ou);
       const pvacReady = pvacManager.initialize(activeWallet.privateKey);
-
-      let pubKey = activeWallet.publicKey;
-      if (!pubKey) {
-        cryptoManager.setPrivateKey(activeWallet.privateKey);
-        pubKey = cryptoManager.getPublicKey();
-      }
-
-      const netT0 = Date.now();
-      const [viewPubB64, ebal, publicBal] = await Promise.all([
-        privacyNetworkService.getViewPubkey(singleAddress),
-        privacyNetworkService.getEncryptedBalanceDevnet(
-          activeWallet.address,
-          activeWallet.privateKey,
-          pubKey
-        ),
-        networkService.getBalance(activeWallet.address, false, scope),
-      ]);
-      logger.debug(
-        `[PrivateSend] network fetch done in ${Date.now() - netT0}ms (viewPub=${!!viewPubB64}, balance=${ebal.encryptedRaw})`
-      );
+      const reads = await readPrivateSend(request);
+      const { viewPubB64, ebal, publicBal } = reads;
 
       const publicUnits = amountUnits(publicBal.balance, 6);
       if (publicUnits === null || BigInt(ou) > publicUnits) {
@@ -752,112 +757,13 @@ const SendScreen = () => {
         throw new PlainError(t('toast.privateShort'));
       }
 
-      const { ephSk, ephPub } = generateEphemeralKeypair();
-      const recipientViewPub = base64ToBytes(viewPubB64);
-      const shared = await ecdhSharedSecret(ephSk, recipientViewPub);
-      const [tag, claimSecret] = await Promise.all([
-        computePrivateTag(shared),
-        computeClaimSecret(shared),
-      ]);
-      const tagHex = bytesToHex(tag);
-      const claimPubHex = bytesToHex(await computeClaimPub(claimSecret, singleAddress));
-      logger.debug('[PrivateSend] setup done: eph =', bytesToBase64(ephPub).slice(0, 24) + '..');
-
-      setProofStep(1);
       await pvacReady;
-
-      await pvacManager.verifyRegistration(
-        activeWallet.address,
-        activeWallet.privateKey,
-        activeWallet.publicKey,
-        privacyNetworkService,
-        false,
-        scope.networkId
-      );
-
-      const policy = await proofPolicyFor(activeWallet.address, scope);
-      const rBlind = crypto.getRandomValues(new Uint8Array(32));
-      const encAmount = await encryptPrivateAmount(shared, amountRaw, rBlind);
-      const { cipherBytes: ctDelta, commitmentBytes } =
-        await pvacManager.encryptRawAsync(amountRaw);
-      const deltaCipherStr = pvacManager.encodeCipher(ctDelta);
-      const commitmentB64 = bytesToBase64(commitmentBytes);
-
-      const currentCtBytes = pvacManager.getCipherBytes(ebal.cipher);
-
-      if (currentCtBytes.length > 500_000) {
-        logger.warn(
-          `[PrivateSend] Balance cipher bloated (${(currentCtBytes.length / 1024).toFixed(0)}KB, ${ebal.cipher.length} chars) - using as-is (server must match)`
-        );
-      }
-
-      const newBalanceCtBytes = await pvacManager.ctSubRawAsync(currentCtBytes, ctDelta);
-      const newBalanceVal = ebal.encryptedRaw - amountRaw;
-      logger.debug(
-        `[PrivateSend] encrypted: ctDelta=${ctDelta.length}B, currentBal=${currentCtBytes.length}B, newBal=${newBalanceCtBytes.length}B, amount=${amountRaw}, newBalVal=${newBalanceVal}`
-      );
-      logger.debug(`[PrivateSend] balance cipher from RPC: ${ebal.cipher.slice(0, 40)}...`);
-
-      try {
-        const [diagRpcBal, diagDeltaEnc, diagNewBal] = await Promise.all([
-          pvacManager.diagnoseCipher(currentCtBytes).catch(() => '<unavailable>'),
-          pvacManager.diagnoseCipher(ctDelta).catch(() => '<unavailable>'),
-          pvacManager.diagnoseCipher(newBalanceCtBytes).catch(() => '<unavailable>'),
-        ]);
-        logger.debug(`[PrivateSend] DIAG rpc_balance: ${diagRpcBal}`);
-        logger.debug(`[PrivateSend] DIAG delta_enc: ${diagDeltaEnc}`);
-        logger.debug(`[PrivateSend] DIAG new_balance (ct_sub result): ${diagNewBal}`);
-        logger.debug(
-          `[PrivateSend] Wire format versions: rpc_bal=0x${currentCtBytes[4]?.toString(16)}, delta=0x${ctDelta[4]?.toString(16)}, newBal=0x${newBalanceCtBytes[4]?.toString(16)}`
-        );
-      } catch (diagErr) {
-        logger.warn('[PrivateSend] Diagnostic failed (non-fatal):', diagErr);
-      }
-
-      const rpT0 = Date.now();
-      logger.debug(
-        `[PrivateSend] starting parallel range proofs (delta=${amountRaw}, balance=${newBalanceVal})...`
-      );
-
-      setProofStep(2);
-      // Bound range proofs (webcli make_bound_range_proof) - the amount stays hidden in a
-      // self-carried commitment, and each proof is ~60KB vs the 2.8MB per-bit range proof.
-      const [rpDeltaStr, rpBalanceStr, sendZeroProof] = await Promise.all([
-        pvacManager.makeBoundRangeProof(ctDelta, amountRaw, policy),
-        pvacManager.makeBoundRangeProof(newBalanceCtBytes, newBalanceVal, policy),
-        // Bound zero proof for stealth send (consensus requires this)
-        pvacManager.makeBoundProof(ctDelta, amountRaw, rBlind, policy),
-      ]);
-
-      logger.debug(
-        `[PrivateSend] proofs done in ${((Date.now() - rpT0) / 1000).toFixed(1)}s - delta=${rpDeltaStr.length} chars, balance=${rpBalanceStr.length} chars`
-      );
+      const ahead = await privateSendAhead.take(reads.snapshot, setProofStep);
+      logger.debug(`[PrivateSend] proof made during review: ${ahead ? 'used' : 'none, proving'}`);
+      const { privateTransferData, policy } =
+        ahead ??
+        (await provePrivateSend(request, reads, { step: setProofStep, abandoned: () => false }));
       setProofStep(3);
-
-      logger.debug('[PrivateSend] computing Pedersen commitment...');
-      const amountCommitmentB64 = await pvacManager.pedersenCommitAsync(amountRaw, rBlind);
-      logger.debug(
-        `[PrivateSend] Pedersen commitment done: ${amountCommitmentB64.slice(0, 20)}...`
-      );
-
-      logger.debug(`[PrivateSend] send_zero_proof done: ${sendZeroProof.slice(0, 20)}...`);
-
-      const privateTransferData = JSON.stringify({
-        version: 5,
-        delta_cipher: deltaCipherStr,
-        commitment: commitmentB64,
-        range_proof_delta: rpDeltaStr,
-        range_proof_balance: rpBalanceStr,
-        eph_pub: bytesToBase64(ephPub),
-        stealth_tag: tagHex,
-        enc_amount: encAmount,
-        claim_pub: claimPubHex,
-        amount_commitment: amountCommitmentB64,
-        send_zero_proof: sendZeroProof,
-      });
-      logger.debug(
-        `[PrivateSend] privateTransferData built: ${privateTransferData.length} chars (v5)`
-      );
 
       logger.debug('[PrivateSend] fetching nonce and building transaction...');
       // Minutes of proof work later: still the network and wallet this send was built for?
@@ -866,6 +772,7 @@ const SendScreen = () => {
       const nonce = await networkService.getNextNonce(activeWallet.address, scope);
       logger.debug(`[PrivateSend] nonce=${nonce}, signing transaction...`);
       const signedTx = await privacyNetworkService.buildPrivateTransaction({
+        scope,
         from: activeWallet.address,
         nonce,
         privateKey: activeWallet.privateKey,
@@ -914,6 +821,7 @@ const SendScreen = () => {
       logger.error('[PrivateSend] Error:', error);
       afterSendError(error, handedOff && !refused && !undelivered(error));
     } finally {
+      privateSendAhead.cancel();
       stopProofTimer();
       sendInFlightRef.current = false;
       setIsSending(false);
@@ -960,21 +868,17 @@ const SendScreen = () => {
       reserved = { first, scope };
       logger.debug('[BulkSend] Nonces:', first, 'to', first + total - 1);
 
-      const signed: SignedTransaction[] = [];
-      for (const [i, r] of rows.entries()) {
-        signed.push(
-          await networkService.buildAndSignTransaction({
-            from: activeWallet.address,
-            to: r.address,
-            amount: toUnits(r.amount, 6).toString(),
-            nonce: first + i,
-            ou,
-            publicKey: activeWallet.publicKey,
-            privateKey: activeWallet.privateKey,
-            message: memo,
-          })
-        );
-      }
+      const signed = await networkService.buildTransferBatch(
+        { scope, publicKey: activeWallet.publicKey, privateKey: activeWallet.privateKey },
+        rows.map((r, i) => ({
+          from: activeWallet.address,
+          to: r.address,
+          amount: toUnits(r.amount, 6).toString(),
+          nonce: first + i,
+          ou,
+          message: memo,
+        }))
+      );
 
       handedOff = true;
       const batch = await networkService.broadcastBatchTransaction(signed, scope);
@@ -1077,6 +981,7 @@ const SendScreen = () => {
   const [shownScope, setShownScope] = useState(reviewScope);
   if (shownScope !== reviewScope) {
     setShownScope(reviewScope);
+    privateSendAhead.cancel();
     if (sendStage === 'review') setSendStage('form');
   }
 
@@ -1194,6 +1099,7 @@ const SendScreen = () => {
     }
     if (mode === 'single' && !validateSingle()) return;
     if (mode === 'bulk' && !validateBulk()) return;
+    let recipientSettled = true;
     if (mode === 'single' && recipientName) {
       const check = await checkNamedRecipient(
         { name: recipientName, address: singleAddress },
@@ -1204,6 +1110,7 @@ const SendScreen = () => {
         return;
       }
       setNameCheck(check.kind === 'changed' ? check : null);
+      recipientSettled = check.kind !== 'changed';
     }
     if (isFHE && mode === 'single') {
       if (pvacLegacy) {
@@ -1229,6 +1136,11 @@ const SendScreen = () => {
         return;
       }
       setCheckingCompact(false);
+      // Inputs are fixed from here: prove while the review is read, so confirm signs and sends.
+      reviewScopeRef.current = await captureTxScope(activeWallet.address, networkId);
+      if (recipientSettled && sendOu) {
+        provePrivateSendAhead(privateSendRequest(reviewScopeRef.current, sendOu));
+      }
     }
     setSendStage('review');
   };
@@ -1260,6 +1172,9 @@ const SendScreen = () => {
     setSingleAddress(nameCheck.now);
     setNameCheck(null);
     confirmedToRef.current = null;
+    if (isFHE && mode === 'single' && sendOu && reviewScopeRef.current) {
+      provePrivateSendAhead(privateSendRequest(reviewScopeRef.current, sendOu, nameCheck.now));
+    }
   };
 
   const handleConfirmFromReview = async () => {
@@ -1499,7 +1414,7 @@ const SendScreen = () => {
 
       <Sheet
         open={sendStage === 'review' || (sendStage === 'sending' && outcome?.kind !== 'private')}
-        onClose={() => setSendStage('form')}
+        onClose={closeReview}
         dismissible={sendStage === 'review'}
         title={
           isBulkReview
@@ -1510,7 +1425,7 @@ const SendScreen = () => {
         }
         footer={
           <ReviewFooter
-            onBack={() => setSendStage('form')}
+            onBack={closeReview}
             onSend={handleConfirmFromReview}
             sending={sendStage === 'sending' || nameChecking}
             disabled={!!nameCheck}

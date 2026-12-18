@@ -46,8 +46,14 @@ const local = new Map<string, unknown>();
 beforeEach(() => {
   networkService.forgetFeeQuotes();
   setFeeRetrySleepForTests(async () => {});
+  // Raw deploy is historical only. Use a legacy devnet for the submit outcome tests.
+  vi.spyOn(networkService, 'readSigningProfile').mockResolvedValue({
+    mode: 'historical',
+    chain: 'octra-devnet-9871-cluster',
+    domain: 'octra-devnet-9871-cluster',
+  });
   local.clear();
-  local.set(NET, 'mainnet');
+  local.set(NET, 'devnet');
   local.set(ACTIVE, A);
   (chrome.storage as any).local = {
     get: async (keys?: string | string[] | null) => {
@@ -69,8 +75,35 @@ afterEach(() => {
 });
 
 describe('buildDeployTransaction', () => {
+  it('refuses raw bytecode before review and at signing on an opening network', async () => {
+    vi.mocked(networkService.readSigningProfile).mockRestore();
+    local.set(NET, 'mainnet');
+    const scope = await captureTxScope(A);
+    const rpc = vi.spyOn(networkService, 'jsonRpcCall').mockResolvedValue({
+      chain_id: 'octra-mainnet',
+      tx_signing: { mode: 'opening', domain: '' },
+    });
+    await expect(previewDeploy(CODE, scope)).rejects.toThrow(/program package/);
+    vi.spyOn(networkService, 'getNextNonce').mockResolvedValue(5);
+    await expect(
+      submitDeploy({
+        scope,
+        privateKey: PRIVATE_KEY,
+        bytecodeB64: CODE,
+        constructorParams: '',
+        ou: 200000n,
+        reviewed: { nonce: 5, contractAddress: C1 },
+      })
+    ).rejects.toThrow(/program package/);
+    expect(rpc.mock.calls.map(([method]) => method)).toEqual([
+      'octra_runtimeVersion',
+      'octra_runtimeVersion',
+    ]);
+  });
+
   it('signs the canonical field order with constructor params as the message', async () => {
     const tx = await networkService.buildDeployTransaction({
+      scope: await captureTxScope(A),
       from: A,
       bytecodeB64: CODE,
       constructorParams: '["Token",18]',
@@ -103,6 +136,7 @@ describe('buildDeployTransaction', () => {
 
   it('leaves the message out when there are no constructor params', async () => {
     const tx = await networkService.buildDeployTransaction({
+      scope: await captureTxScope(A),
       from: A,
       bytecodeB64: CODE,
       nonce: 3,
@@ -246,7 +280,7 @@ describe('submitDeploy', () => {
     const release = vi.spyOn(networkService, 'releaseNonce');
     const rpc = vi.spyOn(networkService, 'jsonRpcCall').mockResolvedValue({ address: C1 });
     expect(await previewDeploy(CODE, scope)).toEqual(reviewed);
-    expect(release).toHaveBeenCalledWith(A, 5, 'mainnet');
+    expect(release).toHaveBeenCalledWith(A, 5, 'devnet');
     expect(rpc).toHaveBeenCalledWith(
       'octra_computeContractAddress',
       [CODE, A, 5],
@@ -273,7 +307,7 @@ describe('submitDeploy', () => {
     expect(pin).toBe(scope);
     expect(signed).toMatchObject({ to_: C1, op_type: 'deploy', ou: '200000', nonce: 5 });
     const pending = [...local.entries()].find(([k]) => k.startsWith('pending_tx_'))?.[1] as any;
-    expect(pending).toMatchObject({ opType: 'deploy', to: C1, hash: 'h1', network: 'mainnet' });
+    expect(pending).toMatchObject({ opType: 'deploy', to: C1, hash: 'h1', network: 'devnet' });
   });
 
   it('refuses when the nonce moved the contract address after the review', async () => {
@@ -292,7 +326,7 @@ describe('submitDeploy', () => {
       })
     ).rejects.toBeInstanceOf(DeployChangedError);
     expect(rpc.mock.calls.map((c) => c[0])).toEqual(['octra_computeContractAddress']);
-    expect(release).toHaveBeenCalledWith(A, 6, 'mainnet');
+    expect(release).toHaveBeenCalledWith(A, 6, 'devnet');
   });
 
   it('tracks a deploy by its local hash when the node gives no verdict, and keeps it pending', async () => {
@@ -337,12 +371,12 @@ describe('submitDeploy', () => {
         reviewed,
       })
     ).rejects.toThrow(/bad signature/);
-    expect(release).toHaveBeenCalledWith(A, 5, 'mainnet');
+    expect(release).toHaveBeenCalledWith(A, 5, 'devnet');
   });
 
   it('sends nothing once the wallet moved to another network', async () => {
     const scope = await captureTxScope(A);
-    local.set(NET, 'devnet');
+    local.set(NET, 'mainnet');
     const rpc = vi.spyOn(networkService, 'jsonRpcCall');
     const nonce = vi.spyOn(networkService, 'getNextNonce');
     await expect(

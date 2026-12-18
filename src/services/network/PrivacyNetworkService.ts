@@ -14,12 +14,7 @@ import type { TransactionBroadcastResult, EncryptedBalanceResult } from 'src/typ
 import type { ClaimErrorCode, ClaimRefusal } from '../privacy/claimLedger';
 import type { SignedTransaction } from 'src/types/transaction';
 import { txTimestamp } from 'src/utils/txTimestamp';
-import {
-  localTxHash,
-  plainDigits,
-  txSigningJson,
-  withoutEmptyOptionals,
-} from 'src/utils/octra/txHash';
+import { localTxHash, plainDigits } from 'src/utils/octra/txHash';
 import { FEE_CHANGED, FeeUnavailableError } from 'src/utils/octra/dappTx';
 import { MAX_FEE_RAW, feeFloorFor } from './feeQuotes';
 import { isSubmitVerdict } from './txOutcome';
@@ -760,6 +755,7 @@ export class PrivacyNetworkService {
   }
 
   async buildPrivateTransaction(params: {
+    scope: TxScope;
     from: string;
     nonce: string | number;
     privateKey: string;
@@ -768,6 +764,7 @@ export class PrivacyNetworkService {
     ou: string;
   }): Promise<SignedTransaction> {
     return this.buildHfheTransaction({
+      scope: params.scope,
       from: params.from,
       to: 'stealth',
       amount: '0',
@@ -781,6 +778,8 @@ export class PrivacyNetworkService {
   }
 
   async buildClaimTransaction(params: {
+    callerOwnsNonce?: boolean;
+    scope: TxScope;
     from: string;
     nonce: string | number;
     privateKey: string;
@@ -789,6 +788,8 @@ export class PrivacyNetworkService {
     ou: string;
   }): Promise<SignedTransaction> {
     return this.buildHfheTransaction({
+      callerOwnsNonce: params.callerOwnsNonce,
+      scope: params.scope,
       from: params.from,
       to: params.from,
       amount: '0',
@@ -802,6 +803,8 @@ export class PrivacyNetworkService {
   }
 
   async buildHfheTransaction(params: {
+    callerOwnsNonce?: boolean;
+    scope: TxScope;
     from: string;
     to: string;
     amount: string;
@@ -825,7 +828,7 @@ export class PrivacyNetworkService {
     }
     const timestamp = txTimestamp();
 
-    const tx: any = {
+    const tx: Omit<SignedTransaction, 'signature' | 'public_key'> = {
       from: params.from,
       to_: params.to,
       amount: plainDigits(params.amount),
@@ -840,27 +843,7 @@ export class PrivacyNetworkService {
       tx.message = params.message.slice(0, 1024);
     }
 
-    const signatureData = txSigningJson(tx);
-    logger.info(
-      `[PrivacyNet.buildHfheTransaction] sigPayload (${signatureData.length} chars): ${signatureData.slice(0, 300)}...`
-    );
-    const signature = cryptoManager.signTransaction(signatureData, params.privateKey);
-    logger.info(
-      `[PrivacyNet.buildHfheTransaction] Signed: sig=${signature.slice(0, 24)}... ou=${operationalUnit}, timestamp=${timestamp}`
-    );
-
-    let publicKey = params.publicKey;
-    if (!publicKey) {
-      const tempManager = new CryptoManager();
-      tempManager.setPrivateKey(params.privateKey);
-      publicKey = tempManager.getPublicKey();
-    }
-
-    return withoutEmptyOptionals({
-      ...tx,
-      signature,
-      public_key: publicKey,
-    });
+    return this._ns.signScopedTransaction(tx, params);
   }
 
   /** Raw micro-OCT; null when the node could not be read, so the op never runs on a guess. */
@@ -874,6 +857,7 @@ export class PrivacyNetworkService {
   }
 
   async buildKeySwitchTransaction(params: {
+    callerOwnsNonce?: boolean;
     from: string;
     nonce: string | number;
     privateKey: string;
@@ -887,7 +871,7 @@ export class PrivacyNetworkService {
     feeTier?: 'recommended' | 'fast';
     /** The fee already shown; a re-quote after the proof build would charge another amount. */
     ou?: string;
-    at?: NetworkPin;
+    at: TxScope;
   }): Promise<SignedTransaction> {
     let owner = {};
     if (bindsKey(params.policy)) {
@@ -907,6 +891,8 @@ export class PrivacyNetworkService {
     logger.debug(`[PrivacyNet.buildKeySwitchTransaction] ou=${ou}`);
 
     return this.buildHfheTransaction({
+      callerOwnsNonce: params.callerOwnsNonce,
+      scope: params.at,
       from: params.from,
       to: params.from,
       amount: '0',
@@ -980,6 +966,16 @@ export class PrivacyNetworkService {
       // The proof takes minutes: recheck scope and policy before submit.
       await assertTxScope(scope);
       await requireProofPolicy(policy, from, scope);
+      const nonce = await this._ns.getNextNonce(from, scope);
+      const signedTx = await this.buildPrivateTransaction({
+        scope,
+        from,
+        nonce,
+        privateKey: fromPrivateKey,
+        privateTransferData,
+        ou,
+      });
+
       const pendingTx = await this._ns.storePendingTransaction({
         from,
         to,
@@ -991,15 +987,6 @@ export class PrivacyNetworkService {
         confirmed: false,
         pending: true,
         network: scope.networkId,
-      });
-
-      const nonce = await this._ns.getNextNonce(from, scope);
-      const signedTx = await this.buildPrivateTransaction({
-        from,
-        nonce,
-        privateKey: fromPrivateKey,
-        privateTransferData,
-        ou,
       });
 
       const local = localTxHash(signedTx);
@@ -1260,6 +1247,7 @@ export class PrivacyNetworkService {
       if (state !== 'unspent') return ledger.claimOutputRefusal(state);
       const nonce = await this._ns.getNextNonce(address, scope);
       const signedTx = await this.buildClaimTransaction({
+        scope,
         from: address,
         nonce,
         privateKey,

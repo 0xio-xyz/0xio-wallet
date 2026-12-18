@@ -94,7 +94,9 @@ Every private operation computes its proofs first, then takes its nonce, then si
 
 ## Transaction signing
 
-Every Octra transaction is signed with Ed25519 over the exact text the node rebuilds (`txSigningJson` in `src/utils/octra/txHash.ts`):
+The wallet follows [WebCLI 0.07.00](https://github.com/octra-labs/webcli/blob/8788a535dee2b717ce99fd54def45c2f137bb197/lib/tx_signing.hpp) for exact-OU transactions. It checks `octra_runtimeVersion` against locally configured values before signing. Mainnet pins `octra-mainnet` and devnet pins `octra-devnet-9871-cluster`. Each uses its chain ID as the signing domain. An empty reported domain means the chain ID. An absent `tx_signing` field permits historical signing only on a matching non-mainnet chain. A failed read, malformed profile or mismatch stops signing.
+
+The canonical body comes from `txSigningJson` in `src/utils/octra/txHash.ts`.
 
 ```
 {from, to_, amount, nonce, ou, timestamp, op_type[, encrypted_data][, message]}
@@ -105,9 +107,21 @@ Every Octra transaction is signed with Ed25519 over the exact text the node rebu
 - Strings escape `"`, `\`, `\b \f \n \r \t` and every other control character and DEL as `\u00xx`.
 - The signed transaction adds `signature` (base64 Ed25519) and `public_key` (base64).
 
-**Hash.** `tx_hash` is sha256 of `{from, to_, amount, nonce, ou, timestamp, signature, op_type, public_key, message, encrypted_data}` with empty optional fields as `null` (`computeTxHash`). The wallet computes it for every submit and tracks the node's hash.
+On an opening network, `txSigningBytes` prefixes **each** field with its UTF-8 byte length as a four-byte big-endian unsigned integer. Ed25519 signs the concatenated bytes directly.
 
-**Nonce.** The next nonce builds on `octra_balance` `pending_nonce` when the node gives it, else on the confirmed nonce raised to the highest nonce this address holds in the staging pool; an unreadable staging pool blocks the send. Reservations are kept per network and address, and a nonce is released only on a definite rejection, never on a lost reply. A nonce the node called used (code 112) is held back for two minutes.
+| Operation | Ordered fields |
+| --- | --- |
+| Standard, encrypt, decrypt or key switch with matching chain and domain | `octra:transaction:network`, domain, body |
+| Same operations with a distinct domain | `octra:transaction:scope`, chain, domain, body |
+| Contract call | `octra:transaction:program`, chain, domain, body |
+| Stealth transfer | `octra:transaction:stealth`, chain, domain, body |
+| Claim | `octra:transaction:claim`, chain, domain, body |
+
+Historical signatures cover only the UTF-8 body. The opening profile rejects legacy `deploy` requests. Program package deployment and measured fee orders are outside the current wallet API. Framing bytes stay out of the submitted record and the transaction hash.
+
+**Hash.** `tx_hash` is sha256 of `{from, to_, amount, nonce, ou, timestamp, signature, op_type, public_key, message, encrypted_data}` with empty optional fields as `null` (`computeTxHash`). The wallet tracks this locally computed hash when available.
+
+**Nonce.** The next nonce builds on `octra_balance` `pending_nonce` when the node gives it, else on the confirmed nonce raised to the highest nonce this address holds in the staging pool; an unreadable staging pool blocks the send. Reservations are kept per network and address, and a nonce is released on signing failure or definite rejection and retained on a lost reply. A nonce the node called used (code 112) is held back for two minutes.
 
 **Submit errors.** Codes 107, 110, 117 and -32005 mean not accepted: the same signed bytes are sent again, three tries in all. 112 means the nonce was used: the user reviews again and nothing is re-signed. Every other rejection is final.
 
@@ -206,5 +220,5 @@ Every node call goes through `src/services/network/rpcExchange.ts`. Reads retry 
 | `stealth` | Private to stealth output | Send an encrypted amount to a hidden recipient |
 | `claim` | Stealth output to private | Claim a stealth output into the encrypted balance |
 | `call` | Public to contract | State-changing contract call |
-| `deploy` | Public to network | Deploy a contract |
+| `deploy` | Public to network | Deploy raw bytecode on historical networks |
 | `key_switch` | Account | Register or refresh the account's PVAC key |

@@ -204,7 +204,12 @@ describe('site call arguments', () => {
 
   it('keeps the exact text in the signed call', async () => {
     const text = `["${A}", 12345678901234567890123]`;
+    rpc.mockResolvedValueOnce({
+      chain_id: 'octra-mainnet',
+      tx_signing: { mode: 'opening', domain: '' },
+    });
     const tx = await ns.buildContractCallTransaction({
+      scope,
       from: A,
       contract: TX.to_,
       method: 'transfer',

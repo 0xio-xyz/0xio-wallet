@@ -669,6 +669,8 @@ const PrivacyScreen = () => {
           setProofStep(3);
           logger.debug(`[Encrypt] nonce=${nonce}, txId=${txId}, building signed HFHE transaction`);
           return privacyNetworkService.buildHfheTransaction({
+            callerOwnsNonce: true,
+            scope,
             from: activeWallet.address,
             to: activeWallet.address,
             amount: amountRaw.toString(),
@@ -1005,6 +1007,8 @@ const PrivacyScreen = () => {
           setDecryptProgress('Building transaction');
           logger.debug(`[Decrypt] nonce=${nonce}, txId=${txId}, building signed HFHE transaction`);
           return privacyNetworkService.buildHfheTransaction({
+            callerOwnsNonce: true,
+            scope,
             from: activeWallet.address,
             to: activeWallet.address,
             amount: amountRaw.toString(),

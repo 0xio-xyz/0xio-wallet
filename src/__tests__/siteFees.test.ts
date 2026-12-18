@@ -151,6 +151,7 @@ describe('the site fee rule', () => {
     const svc = new PrivacyNetworkService({} as any);
     await expect(
       svc.buildHfheTransaction({
+        scope: { networkId: 'mainnet', rpcUrl: ZeroXIOConfig.NETWORKS.mainnet.rpc_url, address: A },
         from: A,
         to: A,
         amount: '0',

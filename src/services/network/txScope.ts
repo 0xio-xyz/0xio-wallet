@@ -1,7 +1,5 @@
-// Octra transactions carry no chain id: a tx signed for one network is valid on another when the
-// nonce fits. Every signing flow binds itself to one {network, rpc, wallet} scope up front and
-// refuses to submit once the wallet has moved, instead of quietly re-targeting.
-
+// Keep the reviewed network, RPC and wallet together through signing and submission.
+import { MAINNET_CHAIN, DEVNET_CHAIN, type TxProfile } from 'src/utils/octra/txSigning';
 import {
   ZeroXIOConfig,
   isCustomNetworkId,
@@ -50,6 +48,16 @@ export async function rpcUrlFor(networkId: string): Promise<string> {
     }
   }
   return ZeroXIOConfig.NETWORKS.mainnet.rpc_url;
+}
+
+export async function pinnedTxProfile(at: NetworkPin): Promise<TxProfile> {
+  if (at.networkId === 'mainnet') return { chain: MAINNET_CHAIN, domain: MAINNET_CHAIN };
+  if (at.networkId === 'devnet') return { chain: DEVNET_CHAIN, domain: DEVNET_CHAIN };
+  const net = await resolveCustomNetwork(at.networkId);
+  if (!net?.chain_id || net.rpc_url !== at.rpcUrl) {
+    throw new TxScopeError('Set the chain ID in Custom networks before signing on this RPC.');
+  }
+  return { chain: net.chain_id, domain: net.signing_domain || net.chain_id };
 }
 
 export async function storedNetworkId(): Promise<NetworkId> {

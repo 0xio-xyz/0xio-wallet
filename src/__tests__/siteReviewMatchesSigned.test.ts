@@ -55,7 +55,11 @@ vi.mock('../background/services/balance', () => ({ refreshAndBroadcastBalance: v
 
 import { txApprovalQueue } from '../background/services/approvals';
 import { networkService, privacyNetworkService } from '../services/network/NetworkService';
-import { dappConnections, persistDAppConnection } from '../background/services/dappConnections';
+import {
+  connectionKey,
+  dappConnections,
+  persistDAppConnection,
+} from '../background/services/dappConnections';
 import { handleDAppRequest } from '../background/handlers/dappRequest';
 
 const local = new Map<string, unknown>();
@@ -108,7 +112,15 @@ const builtCall = (i = 0) =>
   vi.mocked(networkService.buildContractCallTransaction).mock.calls[i][0];
 const builtTransfer = () => vi.mocked(networkService.buildAndSignTransaction).mock.calls[0][0];
 
+const expectedScope = {
+  address: A,
+  networkId: 'mainnet',
+  rpcUrl: ZeroXIOConfig.NETWORKS.mainnet.rpc_url,
+  siteKey: connectionKey('https://a.app'),
+};
+
 const expectCallMatches = (shown: any, built: any) => {
+  expect(built.scope).toEqual(expectedScope);
   expect(built.contract).toBe(shown.to);
   expect(built.method).toBe(shown.method);
   expect(built.rawMessage).toBe(shown.message);
@@ -125,6 +137,7 @@ describe.each(['send_transaction', 'sign_transaction'])('%s', (method) => {
     await vi.waitFor(() => expect(networkService.buildAndSignTransaction).toHaveBeenCalled());
     const shown = reviewed();
     const built = builtTransfer();
+    expect(built.scope).toEqual(expectedScope);
     expect(shown).toEqual({
       op_type: 'standard',
       to: B,
@@ -200,6 +213,25 @@ describe('send_contract_transaction_sequence', () => {
     steps.forEach((shown: any, i: number) => expectCallMatches(shown, builtCall(i)));
     expect(steps[1].message).toBe('[1, 99999999999999999999]');
     expect(steps[1].amount).toBe('250');
+  });
+
+  it('returns earlier receipts when the signing profile changes mid-sequence', async () => {
+    vi.mocked(networkService.buildContractCallTransaction)
+      .mockResolvedValueOnce({ signature: 'signed' } as never)
+      .mockRejectedValueOnce(new Error('Network profile changed'));
+    const res = await request('send_contract_transaction_sequence', {
+      transactions: [
+        { contract: C, method: 'approve' },
+        { contract: B, method: 'swap' },
+      ],
+    });
+    expect(res.data).toMatchObject({
+      results: [{ index: 0, txHash: 'h' }],
+      stopped: { index: 1, reason: 'Network profile changed' },
+      completed: 1,
+      total: 2,
+    });
+    expect(networkService.jsonRpcCall).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a step whose contract is not an address before the review', async () => {

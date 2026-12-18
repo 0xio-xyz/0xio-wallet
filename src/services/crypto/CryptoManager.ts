@@ -2504,7 +2504,7 @@ export class CryptoManager {
     return this.bytesToBase64(combined);
   }
 
-  signTransaction(message: string, privateKeyBase64: string) {
+  signTransaction(message: string | Uint8Array, privateKeyBase64: string) {
     try {
       const privateKeyBytes = this.base64ToBytes(privateKeyBase64);
 
@@ -2513,7 +2513,8 @@ export class CryptoManager {
       }
 
       const keyPair = nacl.sign.keyPair.fromSeed(privateKeyBytes);
-      const messageBytes = new TextEncoder().encode(message);
+      const messageBytes =
+        typeof message === 'string' ? new TextEncoder().encode(message) : message;
       const signature = nacl.sign.detached(messageBytes, keyPair.secretKey);
 
       // Return as base64 (not hex) to match legacy format

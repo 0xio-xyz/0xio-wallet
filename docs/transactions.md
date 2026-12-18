@@ -8,7 +8,8 @@ How an Octra transaction goes from a form or a site request to the network, and 
 |------|--------------|
 | `src/services/network/NetworkService.ts` | Builds and signs public transactions (`buildAndSignTransaction`), broadcasts them |
 | `src/services/network/PrivacyNetworkService.ts` | Builds and signs private transactions (`encrypt`, `decrypt`, `stealth`, `claim`, `key_switch`) |
-| `src/utils/octra/txHash.ts` | The signed text (`txSigningJson`) and the transaction hash (`computeTxHash`) |
+| `src/utils/octra/txHash.ts` | The canonical transaction body (`txSigningJson`) and the transaction hash (`computeTxHash`) |
+| `src/utils/octra/txSigning.ts` | Verifies the runtime profile and frames the Ed25519 signing bytes |
 | `src/services/crypto/CryptoManager.ts` | Ed25519 signing |
 | `src/services/network/txScope.ts` | Binds a send to one network, RPC and wallet (`captureTxScope`, `assertTxScope`) |
 | `src/hooks/transactions/useReviewScope.ts` | Captures the scope when a review opens and hands it to the submit |
@@ -25,18 +26,22 @@ How an Octra transaction goes from a form or a site request to the network, and 
 1. **Review.** Every transaction, approvals included, shows a review with the amount, the recipient or contract, and the live fee. When the review opens, `useReviewScope` captures `{ network, rpc, address }`.
 2. **Fee.** The fee on the review is the fee that gets signed. A quote is signable for 60 seconds; past that the review reads it again and blocks when the read fails. No path signs a fixed fee.
 3. **Nonce.** The next nonce builds on the node's pending nonce and the staging pool. Reservations are keyed by network plus address. A private operation takes its nonce only after its proofs are done.
-4. **Sign.** The transaction is signed with Ed25519 over the exact text the node rebuilds: `{from, to_, amount, nonce, ou, timestamp, op_type[, encrypted_data][, message]}`. A public transfer is `op_type: standard`.
-5. **Scope check.** Before submit, `assertTxScope` refuses when the wallet, network or RPC changed since the review. Octra transactions carry no chain id, so this check is what keeps a transaction on the network it was reviewed for.
-6. **Submit.** `octra_submit` goes to the scoped RPC. The hash is computed locally as well and the node's hash is the one tracked.
+4. **Sign.** The wallet calls `octra_runtimeVersion` on the reviewed network and checks its chain ID and signing domain. It signs the canonical body with the framing required by that network. One runtime check covers a bulk transfer.
+5. **Scope check.** The wallet checks the network, RPC and wallet again after the runtime read and before submission. A change stops the transaction.
+6. **Submit.** The wallet sends the signed record to `octra_submit` on the scoped RPC. The local transaction hash takes precedence when available.
 7. **Track.** Pending transactions are kept per network and address and settled by the worker's `checkPendingTx` alarm.
 
 ## Rules
 
 - A review shows exactly what gets signed. If the live fee minimum rose above the reviewed fee, nothing is signed and the user reviews again.
 - A send whose result is unclear (no answer, timeout) is shown as Sending and settled from history. It never offers a resend.
-- A nonce is released only on a definite node rejection, never on a lost reply.
+- A signing failure or definite node rejection frees the reserved nonce. A lost submit reply keeps it reserved.
 - Not accepted (codes 107, 110, 117, -32005) resends the same signed bytes, three tries in all. Nonce used (112) marks the nonce used and asks for a new review. Every other rejection is final.
 - Every cache, queue, cursor and query key is scoped to network plus address; activity lists also by token contract.
+
+## Custom RPCs
+
+In **Preferences → Custom networks**, enter the operator's chain ID and signing domain. A blank domain uses the chain ID. Existing custom RPCs need these settings before signing. The wallet checks the RPC when saving and before signing. Changing the RPC, chain ID or effective domain gives the network a new local ID so old approvals and pending transactions cannot move across networks.
 
 ## Site requests
 

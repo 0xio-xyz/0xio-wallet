@@ -30,6 +30,7 @@ import {
   captureTxScope,
   isTxScope,
   onPinnedNetwork,
+  pinnedTxProfile,
   resolveNetworkPin,
   rpcUrlFor,
   storedNetworkId,
@@ -52,9 +53,9 @@ import {
   localTxHash,
   plainDigits,
   trackedTxHash,
-  txSigningJson,
   withoutEmptyOptionals,
 } from 'src/utils/octra/txHash';
+import { signingProfile, txSigningBytes, type SigningProfile } from 'src/utils/octra/txSigning';
 import { FEE_READ_MS, createFeeQuotes, type FeeQuote, type FeeRead } from './feeQuotes';
 import {
   linkOf,
@@ -84,14 +85,22 @@ export interface RpcCallOptions {
   lane?: RpcLane;
 }
 
-interface TxBuildParams {
+type TxBody = Omit<SignedTransaction, 'signature' | 'public_key'>;
+
+interface TxSigner {
+  /** The caller handles rollback for a sequence or a proveThenSubmit workflow. */
+  callerOwnsNonce?: boolean;
+  scope: TxScope;
+  privateKey: string;
+  publicKey?: string;
+}
+
+interface TxBuildParams extends TxSigner {
   from: string;
   to: string;
   amount: string;
   amountInOCT?: number;
   nonce: string | number;
-  privateKey: string;
-  publicKey?: string;
   message?: string;
   ou: string;
 }
@@ -135,8 +144,6 @@ const FAILOVER_TIMEOUT_METHODS = new Set([
 
 const SUBMIT_METHODS = new Set(['octra_submit', 'octra_submitBatch']);
 
-export type DetectedChain = 'mainnet' | 'devnet' | 'unknown';
-
 type TokenRow = {
   contractAddress: string;
   symbol: string;
@@ -144,42 +151,6 @@ type TokenRow = {
   decimals: number;
   balance: string;
 };
-
-async function accountFingerprint(rpcBase: string, address: string): Promise<string | null> {
-  try {
-    const res = await rpcFetch(
-      `${rpcBase}/rpc`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', method: 'octra_balance', params: [address], id: 1 }),
-      },
-      { timeoutMs: 12_000 }
-    );
-    const data = await res.json();
-    const r = data?.result;
-    if (!r) return null;
-    return `${r.nonce ?? '?'}|${r.balance_raw ?? r.balance ?? '?'}|${r.has_public_key ?? '?'}`;
-  } catch {
-    return null;
-  }
-}
-
-// Octra has no chain id, so match the user's own account against the known chains. An unused
-// address looks the same everywhere and reads as unknown.
-export async function detectChain(rpcBase: string, address: string): Promise<DetectedChain> {
-  if (!address) return 'unknown';
-  const [custom, main, dev] = await Promise.all([
-    accountFingerprint(rpcBase, address),
-    accountFingerprint(ZeroXIOConfig.NETWORKS.mainnet.rpc_url, address),
-    accountFingerprint(ZeroXIOConfig.NETWORKS.devnet.rpc_url, address),
-  ]);
-  if (!custom) return 'unknown';
-  if (/^0\|(0|\?)\|/.test(custom)) return 'unknown';
-  if (custom === main) return 'mainnet';
-  if (custom === dev) return 'devnet';
-  return 'unknown';
-}
 
 export function pendingTxInScope(
   tx: Partial<PendingTransaction> | undefined,
@@ -285,7 +256,7 @@ export function resetMigrationStatusSupportForTests(): void {
   migrationStatusUnsupported.clear();
 }
 
-const PROXY_FEE_READ_MS = 15_000;
+const PROXY_READ_MS = 15_000;
 
 let submitRetrySleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -343,7 +314,7 @@ export class NetworkService {
   private readonly _fees = createFeeQuotes({
     call: (op, pin, timeoutMs) =>
       this.jsonRpcCall('octra_recommendedFee', [op], undefined, pin, {
-        timeoutMs: this._proxyEnabled ? Math.max(timeoutMs, PROXY_FEE_READ_MS) : timeoutMs,
+        timeoutMs: this._proxyEnabled ? Math.max(timeoutMs, PROXY_READ_MS) : timeoutMs,
       }),
     sleep: (ms) => feeRetrySleep(ms),
   });
@@ -1197,12 +1168,71 @@ export class NetworkService {
     }
   }
 
+  async readSigningProfile(scope: TxScope): Promise<SigningProfile> {
+    if (!isTxScope(scope)) throw new TxScopeError('Missing transaction network.');
+    await assertTxScope(scope);
+    const pin = await pinnedTxProfile(scope);
+    let runtime: unknown;
+    try {
+      runtime = await this.jsonRpcCall('octra_runtimeVersion', [], true, scope, {
+        timeoutMs: this._proxyEnabled ? PROXY_READ_MS : 5000,
+      });
+    } catch {
+      const viaProxy =
+        this._proxyEnabled && (scope.networkId === 'mainnet' || scope.networkId === 'devnet');
+      throw new TxScopeError(
+        viaProxy
+          ? 'Could not verify the Octra network through the RPC proxy. Check the proxy in Settings.'
+          : 'Could not verify the Octra RPC network. Nothing was signed.'
+      );
+    }
+    // A wallet or site can switch during the read, including on sign-only requests.
+    await assertTxScope(scope);
+    return signingProfile(pin, runtime);
+  }
+
+  private signBody(tx: TxBody, signer: TxSigner, profile: SigningProfile): SignedTransaction {
+    if (signer.scope.address !== tx.from)
+      throw new TxScopeError('Sender does not match this wallet');
+    const signature = cryptoManager.signTransaction(txSigningBytes(tx, profile), signer.privateKey);
+    let publicKey = signer.publicKey;
+    if (!publicKey) {
+      const manager = new CryptoManager();
+      manager.setPrivateKey(signer.privateKey);
+      publicKey = manager.getPublicKey();
+    }
+    return withoutEmptyOptionals({ ...tx, signature, public_key: publicKey });
+  }
+
+  async signScopedTransaction(tx: TxBody, signer: TxSigner): Promise<SignedTransaction> {
+    try {
+      const profile = await this.readSigningProfile(signer.scope);
+      return this.signBody(tx, signer, profile);
+    } catch (error) {
+      // The transaction never left this builder. No pending record or submit exists yet.
+      if (!signer.callerOwnsNonce && isTxScope(signer.scope) && tx.from === signer.scope.address) {
+        this.releaseNonce(tx.from, tx.nonce, signer.scope.networkId);
+      }
+      throw error;
+    }
+  }
+
   async buildAndSignTransaction(txData: TxBuildParams): Promise<SignedTransaction> {
+    return this.signScopedTransaction(this.transferBody(txData), txData);
+  }
+
+  /** One runtime check for the entire nonce range. The batch caller owns its release. */
+  async buildTransferBatch(signer: TxSigner, rows: Omit<TxBuildParams, keyof TxSigner>[]) {
+    const profile = await this.readSigningProfile(signer.scope);
+    return rows.map((row) => this.signBody(this.transferBody(row), signer, profile));
+  }
+
+  private transferBody(txData: Omit<TxBuildParams, keyof TxSigner>): TxBody {
     const operationalUnit = String(txData.ou ?? '');
     if (!isPositiveOu(operationalUnit)) throw new Error('No network fee for this transaction');
     const timestamp = txTimestamp();
 
-    const tx: any = {
+    const tx: TxBody = {
       from: txData.from,
       to_: txData.to,
       amount: plainDigits(txData.amount),
@@ -1217,20 +1247,7 @@ export class NetworkService {
       tx.message = txData.message;
     }
 
-    const signature = cryptoManager.signTransaction(txSigningJson(tx), txData.privateKey);
-
-    let publicKey = txData.publicKey;
-    if (!publicKey) {
-      const tempManager = new CryptoManager();
-      tempManager.setPrivateKey(txData.privateKey);
-      publicKey = tempManager.getPublicKey();
-    }
-
-    return withoutEmptyOptionals({
-      ...tx,
-      signature,
-      public_key: publicKey,
-    });
+    return tx;
   }
 
   async broadcastTransaction(
@@ -1449,6 +1466,7 @@ export class NetworkService {
       logger.debug('[sendTransaction] Amount in microOCT:', amountMicroOCT);
 
       const signedTx = await this.buildAndSignTransaction({
+        scope,
         from: txParams.from,
         to: txParams.to,
         amount: amountMicroOCT,
@@ -1831,6 +1849,7 @@ export class NetworkService {
       logger.info(`[contractCall] ${method}(): nonce=${nonce}`);
 
       const signedTx = await this.buildContractCallTransaction({
+        scope,
         from: fromAddress,
         contract,
         method,
@@ -1913,24 +1932,24 @@ export class NetworkService {
   }
 
   /** A signed contract call: op_type 'call', encrypted_data = method, message = JSON params. */
-  async buildContractCallTransaction(params: {
-    from: string;
-    contract: string;
-    method: string;
-    callParams: any;
-    /** The arguments as JSON text, signed byte for byte instead of `callParams`. */
-    rawMessage?: string;
-    amount?: string;
-    nonce: number;
-    ou: string;
-    privateKey: string;
-    publicKey?: string;
-  }): Promise<SignedTransaction> {
+  async buildContractCallTransaction(
+    params: TxSigner & {
+      from: string;
+      contract: string;
+      method: string;
+      callParams: any;
+      /** The arguments as JSON text, signed byte for byte instead of `callParams`. */
+      rawMessage?: string;
+      amount?: string;
+      nonce: number;
+      ou: string;
+    }
+  ): Promise<SignedTransaction> {
     const operationalUnit = params.ou;
     if (!isPositiveOu(operationalUnit)) throw new FeeUnavailableError();
     const timestamp = txTimestamp();
 
-    const tx: any = withoutEmptyOptionals({
+    const tx: TxBody = withoutEmptyOptionals({
       from: params.from,
       to_: params.contract,
       amount: plainDigits(params.amount || '0'),
@@ -1942,25 +1961,7 @@ export class NetworkService {
       message: params.rawMessage ?? JSON.stringify(params.callParams),
     });
 
-    const signatureData = txSigningJson(tx);
-    logger.debug(
-      `[NetworkService.buildContractCall] ${params.method} on ${params.contract.slice(0, 16)}...`
-    );
-    const signature = cryptoManager.signTransaction(signatureData, params.privateKey);
-
-    let publicKey = params.publicKey;
-    if (!publicKey) {
-      const { CryptoManager: CM } = await import('../crypto/CryptoManager');
-      const tempManager = new CM();
-      tempManager.setPrivateKey(params.privateKey);
-      publicKey = tempManager.getPublicKey();
-    }
-
-    return withoutEmptyOptionals({
-      ...tx,
-      signature,
-      public_key: publicKey,
-    });
+    return this.signScopedTransaction(tx, params);
   }
 
   async predictContractAddress(
@@ -1981,17 +1982,17 @@ export class NetworkService {
   }
 
   /** A signed deploy: the same canonical field order as a contract call, op_type 'deploy'. */
-  async buildDeployTransaction(params: {
-    from: string;
-    bytecodeB64: string;
-    constructorParams?: string;
-    nonce: number;
-    ou: string;
-    toAddress: string;
-    privateKey: string;
-    publicKey?: string;
-  }): Promise<SignedTransaction> {
-    const tx: Omit<SignedTransaction, 'signature' | 'public_key'> = withoutEmptyOptionals({
+  async buildDeployTransaction(
+    params: TxSigner & {
+      from: string;
+      bytecodeB64: string;
+      constructorParams?: string;
+      nonce: number;
+      ou: string;
+      toAddress: string;
+    }
+  ): Promise<SignedTransaction> {
+    const tx: TxBody = withoutEmptyOptionals({
       from: params.from,
       to_: params.toAddress,
       amount: '0',
@@ -2003,19 +2004,17 @@ export class NetworkService {
     });
     if (params.constructorParams) tx.message = params.constructorParams;
 
-    const signature = cryptoManager.signTransaction(txSigningJson(tx), params.privateKey);
-
-    let publicKey = params.publicKey;
-    if (!publicKey) {
-      const tempManager = new CryptoManager();
-      tempManager.setPrivateKey(params.privateKey);
-      publicKey = tempManager.getPublicKey();
-    }
-
-    return withoutEmptyOptionals({ ...tx, signature, public_key: publicKey });
+    return this.signScopedTransaction(tx, params);
   }
 
   signMessage(message: string, privateKeyBase64: string): string {
+    // A framed transaction can also be valid UTF-8. Never sign it as a site's plain message.
+    if (
+      message.startsWith('\0\0\0') &&
+      (message.startsWith('octra:transaction:', 4) || message.startsWith('octra:fee_order:', 4))
+    ) {
+      throw new Error('Use a transaction approval to sign an Octra transaction.');
+    }
     return cryptoManager.signTransaction(message, privateKeyBase64);
   }
 

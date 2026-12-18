@@ -452,6 +452,8 @@ export const useClaim = (params: {
                 sign: async (claimData, nonce) => {
                   logger.debug(`[Claim] [${i + 1}] Building claim transaction (nonce=${nonce})...`);
                   const signedTx = await privacyNetworkService.buildClaimTransaction({
+                    callerOwnsNonce: true,
+                    scope,
                     from: activeWallet.address,
                     nonce,
                     privateKey: activeWallet.privateKey,
@@ -655,6 +657,8 @@ export const useClaim = (params: {
             releaseNonce: (n) => networkService.releaseNonce(activeWallet.address, n, net),
             sign: async (claimData, nonce) => {
               const signedTx = await privacyNetworkService.buildClaimTransaction({
+                callerOwnsNonce: true,
+                scope,
                 from: activeWallet.address,
                 nonce,
                 privateKey: activeWallet.privateKey,

@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Updated transaction signing to match Octra WebCLI 0.07.00, with network-specific signatures for transfers, batch sends, contract calls and private transactions.
+- The wallet verifies the chain ID and signing domain before signing, including requests from connected sites.
 - Transaction detail shows a token amount with the token's own decimals and symbol, and no amount when the contract is not a token.
 - Collection and token JSON from a circle is read again each session instead of being kept on disk, so changed metadata shows without a manual refresh.
 - Circle files are cached per network; the old cache is emptied once.
@@ -12,6 +14,11 @@
 
 ### Changed
 
+- Mainnet requires the opening signing profile. Compatible historical networks retain legacy signing.
+- Custom networks require a chain ID and support an optional signing domain.
+- Raw bytecode deployment is restricted to historical networks. Upgraded networks require program packages.
+- A private send proves while its review is open; confirm uses that proof only when network, address, nonce, balance, amount, recipient and fee are unchanged, and proves again otherwise.
+- Closing the review abandons that proof; nothing is signed or sent before confirm.
 - Service files grouped by domain, comments and dead code trimmed; no behaviour change.
 - Cross-chain swap removed; the solver is retired.
 - Licensed under MIT; the privacy engine credit now carries the upstream BSD 3-Clause notice.

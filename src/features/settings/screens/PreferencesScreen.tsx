@@ -19,11 +19,7 @@ import {
 } from 'src/shared/ui/primitives';
 import ConfirmDialog from 'src/shared/ui/ConfirmDialog';
 import { useConfirm } from 'src/hooks/ui/useConfirm';
-import {
-  networkService,
-  privacyNetworkService,
-  detectChain,
-} from 'src/services/network/NetworkService';
+import { networkService, privacyNetworkService } from 'src/services/network/NetworkService';
 import {
   ZeroXIOConfig,
   loadCustomNetworks,
@@ -37,8 +33,11 @@ import { LANGUAGES, setLanguage } from 'src/i18n';
 import { logger } from 'src/utils/logger';
 import { pvacManager } from 'src/services/pvac/PvacManager';
 import { rpcFetch } from 'src/services/network/rpcExchange';
+import { signingProfile, validTxLabel } from 'src/utils/octra/txSigning';
 
 const EMPTY_NET_FORM = {
+  chainId: '',
+  domain: '',
   name: '',
   rpcUrl: '',
   indexerUrl: '',
@@ -47,7 +46,7 @@ const EMPTY_NET_FORM = {
 
 const PreferencesScreen = ({ view = 'appearance' }: { view?: 'appearance' | 'network' }) => {
   const { t, i18n } = useTranslation();
-  const { showMessage, refreshBalance, activeWallet } = useWallet();
+  const { showMessage, refreshBalance } = useWallet();
   const { theme, setTheme } = useTheme();
   const { confirm, dialogState, handleConfirm, handleCancel } = useConfirm();
 
@@ -110,6 +109,8 @@ const PreferencesScreen = ({ view = 'appearance' }: { view?: 'appearance' | 'net
     setNetForm({
       name: net.name,
       rpcUrl: net.rpc_url,
+      chainId: net.chain_id ?? '',
+      domain: net.signing_domain ?? '',
       indexerUrl: net.indexer_url,
       supportsPrivacy: net.supports_privacy,
     });
@@ -134,15 +135,28 @@ const PreferencesScreen = ({ view = 'appearance' }: { view?: 'appearance' | 'net
       return;
     }
 
-    const prev = editingNetId ? customNets.find((n) => n.id === editingNetId) : undefined;
-    // Every cache, budget, nonce and pending record is keyed by network id. A new RPC may be a
-    // different chain, so it gets a new id: nothing kept for the old endpoint carries over.
-    const urlChanged = !!prev && normalizeRpcBase(prev.rpc_url) !== rpcUrl;
+    const chainId = netForm.chainId.trim();
+    const domain = netForm.domain.trim() || chainId;
+    if (!validTxLabel(chainId) || !validTxLabel(domain)) {
+      showMessage(
+        t(
+          'preferences.invalidProfile',
+          'Use letters, digits, dots, underscores or hyphens for the chain ID and signing domain.'
+        ),
+        'error'
+      );
+      return;
+    }
 
-    // A custom RPC is fully trusted with the user's traffic: it sees all activity and anything signed
-    // while connected to it can be replayed onto another Octra network. Get informed consent once, and
-    // call out plain http (readable/tamperable in transit) - loopback excepted, that's a local dev node.
-    if (!editingNetId || urlChanged) {
+    const prev = editingNetId ? customNets.find((n) => n.id === editingNetId) : undefined;
+    // A different signing identity invalidates old reviews, pending records and nonce caches.
+    const identityChanged =
+      !!prev &&
+      (normalizeRpcBase(prev.rpc_url) !== rpcUrl ||
+        prev.chain_id !== chainId ||
+        (prev.signing_domain || prev.chain_id) !== domain);
+
+    if (!editingNetId || identityChanged) {
       const host = new URL(rpcUrl).hostname;
       const loopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
       const insecure = rpcUrl.startsWith('http://') && !loopback;
@@ -151,7 +165,7 @@ const PreferencesScreen = ({ view = 'appearance' }: { view?: 'appearance' | 'net
         message:
           t(
             'preferences.netTrustMsg',
-            'Custom RPCs can see your wallet activity and signed transactions, which may be replayed on other Octra networks. Only use trusted nodes and prefer HTTPS.'
+            'Verify the chain ID and signing domain with the network operator. Custom RPCs see your activity. Older networks may allow replay. Only use trusted nodes and prefer HTTPS.'
           ) +
           (insecure
             ? '\n\n' +
@@ -190,8 +204,8 @@ const PreferencesScreen = ({ view = 'appearance' }: { view?: 'appearance' | 'net
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             jsonrpc: '2.0',
-            method: 'octra_recommendedFee',
-            params: ['key_switch'],
+            method: 'octra_runtimeVersion',
+            params: [],
             id: 1,
           }),
         },
@@ -203,6 +217,12 @@ const PreferencesScreen = ({ view = 'appearance' }: { view?: 'appearance' | 'net
         showMessage(t('toast.netNotOctra'), 'error');
         return;
       }
+      try {
+        signingProfile({ chain: chainId, domain }, data.result);
+      } catch (error) {
+        showMessage(error instanceof Error ? error.message : t('toast.netNotOctra'), 'error');
+        return;
+      }
     } catch (e) {
       logger.warn('Custom RPC unreachable:', e);
       showMessage(t('toast.netUnreachable'), 'error');
@@ -211,36 +231,20 @@ const PreferencesScreen = ({ view = 'appearance' }: { view?: 'appearance' | 'net
       setValidatingNet(false);
     }
 
-    // Octra has no chain-id, so detection only fingerprints the endpoint's OWN account data - which the
-    // endpoint fully controls. It is an informational hint, never an authenticated identity, so it must
-    // not grant trust or silently enable privacy; the user's own toggle decides supports_privacy.
-    const supportsPrivacy = netForm.supportsPrivacy;
-    if (!editingNetId) {
-      try {
-        const chain = await detectChain(rpcUrl, activeWallet?.address ?? '');
-        if (chain === 'mainnet' || chain === 'devnet') {
-          showMessage(
-            t('toast.netLooksLike', {
-              network: chain === 'mainnet' ? t('networks.mainnet') : t('networks.devnet'),
-            }),
-            'info'
-          );
-        }
-      } catch {}
-    }
-
-    const id = editingNetId && !urlChanged ? editingNetId : `custom_${Date.now()}`;
+    const id = editingNetId && !identityChanged ? editingNetId : `custom_${Date.now()}`;
     const indexer = netForm.indexerUrl.trim().replace(/\/$/, '');
     const newNet: CustomNetwork = {
       id,
       name: netForm.name.trim(),
       rpc_url: rpcUrl,
+      chain_id: chainId,
+      signing_domain: netForm.domain.trim(),
       explorer_url: indexer ? `${indexer}/tx.html?hash=` : (prev?.explorer_url ?? ''),
       explorer_address_url: indexer
         ? `${indexer}/address.html?addr=`
         : (prev?.explorer_address_url ?? ''),
       indexer_url: indexer,
-      supports_privacy: supportsPrivacy,
+      supports_privacy: netForm.supportsPrivacy,
       color: prev?.color ?? '#9b8cff',
       contract_address: prev?.contract_address,
     };
@@ -248,7 +252,7 @@ const PreferencesScreen = ({ view = 'appearance' }: { view?: 'appearance' | 'net
       ? customNets.map((n) => (n.id === editingNetId ? newNet : n))
       : [...customNets, newNet];
     setCustomNets(updated);
-    const movesSelection = urlChanged && editingNetId === selectedNetwork;
+    const movesSelection = identityChanged && editingNetId === selectedNetwork;
     if (movesSelection) {
       await chrome.storage.local.set({
         [ZeroXIOConfig.STORAGE.KEYS.CUSTOM_NETWORKS]: updated,
@@ -340,7 +344,8 @@ const PreferencesScreen = ({ view = 'appearance' }: { view?: 'appearance' | 'net
       : selectedNetwork === 'devnet'
         ? t('preferences.octraDevnet')
         : customNetName(selectedNetwork);
-  const canSaveNet = !validatingNet && !!netForm.name.trim() && !!netForm.rpcUrl.trim();
+  const canSaveNet =
+    !validatingNet && !!netForm.name.trim() && !!netForm.rpcUrl.trim() && !!netForm.chainId.trim();
 
   return (
     <div className="h-full! overflow-hidden! flex! flex-col! bg-(--bg)! text-(--fg)!">
@@ -451,6 +456,26 @@ const PreferencesScreen = ({ view = 'appearance' }: { view?: 'appearance' | 'net
               autoComplete="off"
               onChange={(e) => setNetForm((f) => ({ ...f, rpcUrl: e.target.value }))}
               placeholder="https://rpc.example.com"
+            />
+            <QuietInput
+              label={t('preferences.netChainId', 'Chain ID')}
+              type="text"
+              value={netForm.chainId}
+              maxLength={1024}
+              spellCheck={false}
+              autoComplete="off"
+              onChange={(e) => setNetForm((f) => ({ ...f, chainId: e.target.value }))}
+              placeholder="octra-mainnet"
+            />
+            <QuietInput
+              label={t('preferences.netSigningDomain', 'Signing domain (optional)')}
+              type="text"
+              value={netForm.domain}
+              maxLength={1024}
+              spellCheck={false}
+              autoComplete="off"
+              onChange={(e) => setNetForm((f) => ({ ...f, domain: e.target.value }))}
+              placeholder={netForm.chainId || t('preferences.sameAsChain', 'Same as chain ID')}
             />
             <QuietInput
               label={t('preferences.netIndexer', 'Explorer or indexer URL (optional)')}

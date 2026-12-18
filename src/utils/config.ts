@@ -100,6 +100,8 @@ export interface CustomNetwork {
   supports_privacy: boolean;
   color: string;
   contract_address?: string;
+  chain_id?: string;
+  signing_domain?: string;
 }
 
 export function isCustomNetworkId(id: string): boolean {

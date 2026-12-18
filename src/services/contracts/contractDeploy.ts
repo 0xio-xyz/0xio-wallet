@@ -1,3 +1,4 @@
+import { PACKAGE_REQUIRED } from 'src/utils/octra/txSigning';
 import { logger } from 'src/utils/logger';
 import { DEPLOY_MAX_OU, deployBaseOu } from 'src/utils/octra/deployTx';
 import { FEE_CHANGED, FEE_UNAVAILABLE, feeFloor } from 'src/utils/octra/dappTx';
@@ -66,6 +67,9 @@ export async function deployFeeError(
 
 /** Nothing is reserved: the submit re-reads the nonce and refuses when the address moved. */
 export async function previewDeploy(bytecodeB64: string, scope: TxScope): Promise<DeployPreview> {
+  if ((await networkService.readSigningProfile(scope)).mode === 'opening') {
+    throw new Error(PACKAGE_REQUIRED);
+  }
   const nonce = await networkService.getNextNonce(scope.address, scope);
   networkService.releaseNonce(scope.address, nonce, scope.networkId);
   const contractAddress = await networkService.predictContractAddress(
@@ -114,6 +118,7 @@ export async function submitDeploy(params: {
   }
 
   const signedTx = await networkService.buildDeployTransaction({
+    scope,
     from,
     bytecodeB64: params.bytecodeB64,
     constructorParams: params.constructorParams || undefined,

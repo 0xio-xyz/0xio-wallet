@@ -41,6 +41,7 @@ Every request to the offscreen workers carries a fingerprint of the wallet seed 
 
 - The privacy engine follows the PVAC implementation in Octra Labs' [webcli](https://github.com/octra-labs/webcli) exactly; proof bytes must match it.
 - A private operation computes its proofs first, then takes the nonce, then signs and sends (`src/hooks/privacy/proveThenSubmit.ts`).
+- A private send starts its proofs when the review opens (`src/services/privacy/proofAhead.ts`, `privateSendProof.ts`). Confirm reads the node again and uses them only when network, address, nonce, balance cipher, amount, recipient, recipient view key, fee and proof policy are unchanged; otherwise it proves again. Closing the review abandons them.
 - Private operations read their fee live; each has a floor (`encrypt`, `decrypt`, `stealth` and `key_switch` 5,000 OU, `claim` 3,000 OU).
 - A claim is sent only for an output the node reads as unspent. A claim whose outcome is unknown is resent as the same signed bytes, never rebuilt while it may still land.
 - The decrypted private balance is cached in session storage only and cleared on lock.

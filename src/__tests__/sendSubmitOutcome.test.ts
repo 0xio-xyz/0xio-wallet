@@ -16,6 +16,11 @@ let released: number[];
 
 beforeEach(async () => {
   scope = await captureTxScope(A);
+  vi.spyOn(networkService, 'readSigningProfile').mockResolvedValue({
+    chain: 'octra-mainnet',
+    domain: 'octra-mainnet',
+    mode: 'opening',
+  });
   removed = [];
   released = [];
   vi.spyOn(networkService, 'getNextNonce').mockResolvedValue(5);
@@ -62,6 +67,7 @@ describe('buildAndSignTransaction', () => {
   it('refuses to sign without a fee instead of picking one', async () => {
     await expect(
       networkService.buildAndSignTransaction({
+        scope,
         from: A,
         to: B,
         amount: '1',
@@ -74,6 +80,7 @@ describe('buildAndSignTransaction', () => {
 
   it('signs the fee it is given', async () => {
     const tx = await networkService.buildAndSignTransaction({
+      scope,
       from: A,
       to: B,
       amount: '1',

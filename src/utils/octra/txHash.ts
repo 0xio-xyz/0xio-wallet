@@ -67,7 +67,7 @@ export function withoutEmptyOptionals<T extends object>(tx: T): T {
   return out as T;
 }
 
-/** The exact bytes the node rebuilds and checks the signature against. */
+/** Canonical transaction body, framed by txSigningBytes on opening networks. */
 export function txSigningJson(tx: UnsignedTx): string {
   return (
     `{"from":"${esc(tx.from)}","to_":"${esc(tx.to_)}","amount":"${digits(tx.amount)}"` +

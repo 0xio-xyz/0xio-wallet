@@ -224,6 +224,7 @@ const KeySwitchOverlay = () => {
         releaseNonce: (n) => networkService.releaseNonce(scope.address, n, scope.networkId),
         sign: (payload, nonce) =>
           privacyNetworkService.buildKeySwitchTransaction({
+            callerOwnsNonce: true,
             from: scope.address,
             nonce,
             privateKey: activeWallet.privateKey,

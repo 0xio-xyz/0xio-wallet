@@ -199,6 +199,8 @@ export async function lockToEth(args: {
   let signed;
   try {
     signed = await networkService.buildContractCallTransaction({
+      callerOwnsNonce: true,
+      scope,
       from: args.from,
       contract: BRIDGE.octraVault,
       method: 'lock_to_eth',

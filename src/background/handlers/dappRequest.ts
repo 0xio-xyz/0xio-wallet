@@ -237,10 +237,7 @@ async function requireUnlocked(sendResponse: (response?: any) => void): Promise<
   return false;
 }
 
-/**
- * Signing after the user left the approved network or wallet would put a chain-id-less tx on a
- * network nobody approved.
- */
+/** Keep the signature bound to the wallet and network the site requested and the user reviewed. */
 async function approvedScopeStillCurrent(
   scope: TxScope,
   sendResponse: (response?: any) => void
@@ -1234,6 +1231,7 @@ export async function handleDAppRequest(
           let signedTx: any;
           if (isContractSendTx) {
             signedTx = await networkService.buildContractCallTransaction({
+              scope: txScope,
               from: unlockedWallet.address,
               contract: txTo,
               method: txParams.method!,
@@ -1247,6 +1245,7 @@ export async function handleDAppRequest(
             });
           } else {
             signedTx = await networkService.buildAndSignTransaction({
+              scope: txScope,
               from: unlockedWallet.address,
               to: txTo,
               amount: amountMicroOCT,
@@ -1548,6 +1547,7 @@ export async function handleDAppRequest(
           const nonceInt = await networkService.getNextNonce(unlockedCcWallet.address, ccScope);
 
           const signedTx = await networkService.buildContractCallTransaction({
+            scope: ccScope,
             from: unlockedCcWallet.address,
             contract: ccParams.to,
             method: ccParams.method!,
@@ -2562,18 +2562,30 @@ export async function handleDAppRequest(
           for (let i = 0; i < seqCalls.length; i++) {
             const t = seqCalls[i];
             const tOu = seqOus[i]!;
-            const signedTx = await networkService.buildContractCallTransaction({
-              from: seqUnlocked.address,
-              contract: t.to,
-              method: t.method!,
-              callParams: [],
-              rawMessage: t.message!,
-              amount: t.amount,
-              nonce: baseNonce + i,
-              ou: tOu.toString(),
-              privateKey: seqUnlocked.privateKey,
-              publicKey: seqUnlocked.publicKey,
-            });
+            let signedTx;
+            try {
+              signedTx = await networkService.buildContractCallTransaction({
+                scope: seqScope,
+                callerOwnsNonce: i > 0,
+                from: seqUnlocked.address,
+                contract: t.to,
+                method: t.method!,
+                callParams: [],
+                rawMessage: t.message!,
+                amount: t.amount,
+                nonce: baseNonce + i,
+                ou: tOu.toString(),
+                privateKey: seqUnlocked.privateKey,
+                publicKey: seqUnlocked.publicKey,
+              });
+            } catch (error) {
+              if (!seqResults.length) throw error;
+              seqStopped = {
+                index: i,
+                reason: error instanceof Error ? error.message : 'Signing failed',
+              };
+              break;
+            }
             const local = localTxHash(signedTx);
             let submitRes: any;
             try {
@@ -3123,6 +3135,7 @@ export async function handleDAppRequest(
           let signedTx: any;
           if (stParams.op_type === 'call') {
             signedTx = await networkService.buildContractCallTransaction({
+              scope: stScope,
               from: stUnlocked.address,
               contract: stTo,
               method: stParams.method!,
@@ -3136,6 +3149,7 @@ export async function handleDAppRequest(
             });
           } else {
             signedTx = await networkService.buildAndSignTransaction({
+              scope: stScope,
               from: stUnlocked.address,
               to: stTo,
               amount: stUnits.toString(),

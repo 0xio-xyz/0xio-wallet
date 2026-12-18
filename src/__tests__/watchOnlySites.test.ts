@@ -156,6 +156,10 @@ describe('canSign on connection payloads', () => {
   });
 
   it('is on getConnectionStatus and getWalletInfo, and absent when not connected', async () => {
+    // getConnectionStatus also reads octra_balance. Keep this permission test offline.
+    const balance = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => Response.json({ result: { balance: '0' } }));
     await connect('https://a.app', W);
     const status = await request('getConnectionStatus');
     expect(status.data.isConnected).toBe(true);
@@ -168,6 +172,7 @@ describe('canSign on connection payloads', () => {
     const none = await request('getConnectionStatus', {}, 'https://never.app');
     expect(none.data.isConnected).toBe(false);
     expect(none.data.canSign).toBeUndefined();
+    balance.mockRestore();
   });
 
   it('falls back to the public key when the vault cannot be read', async () => {
