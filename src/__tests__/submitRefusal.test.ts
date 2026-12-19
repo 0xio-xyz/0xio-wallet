@@ -222,3 +222,14 @@ describe('site call arguments', () => {
     expect(tx.message).toBe(text);
   });
 });
+
+it('treats an HTTP 403 as unaccepted for private submits only', async () => {
+  rpc.mockRejectedValue(new RpcHttpError('forbidden', 403));
+  await expect(
+    ns.jsonRpcCall('octra_submit', [{ ...TX, op_type: 'key_switch' }], undefined, scope)
+  ).rejects.toMatchObject({ verdict: 'not_accepted' });
+  await expect(ns.jsonRpcCall('octra_submit', [TX], undefined, scope)).rejects.toBeInstanceOf(
+    RpcHttpError
+  );
+  expect(rpc).toHaveBeenCalledTimes(2);
+});

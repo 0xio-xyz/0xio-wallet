@@ -1,3 +1,10 @@
+import {
+  isProven,
+  migrationAvailable,
+  switchFields,
+  switchRoute,
+  type SwitchRoute,
+} from 'src/services/pvac/keySwitchPolicy';
 import { cryptoManager, CryptoManager } from '../crypto/CryptoManager';
 import { logger } from 'src/utils/logger';
 import {
@@ -8,6 +15,13 @@ import {
   plausibleLayers,
 } from '../privacy/claimBudget';
 import { base64ToBytes, bytesToBase64, bytesToHex } from 'src/lib/encoding';
+import {
+  lastPrivateWasSwitch,
+  CHECK_FAILED,
+  NEED_RENEWAL,
+  WAIT_CONFIRMATION,
+  type PrivateReadiness,
+} from '../privacy/renewal';
 import { REQUIRED_COMPACT_LAYERS } from '../pvac/pvacPolicy';
 import type { NetworkService } from './NetworkService';
 import type { TransactionBroadcastResult, EncryptedBalanceResult } from 'src/types/network';
@@ -21,9 +35,9 @@ import { isSubmitVerdict } from './txOutcome';
 import { rpcFetch, type RpcLane } from './rpcExchange';
 import {
   bindsKey,
+  policyFromStatus,
   proofPolicyFor,
   requireProofPolicy,
-  cipherProofRoute,
 } from '../pvac/proofPolicy';
 import { ZeroXIOConfig } from 'src/utils/config';
 import { registerSessionCache } from 'src/utils/sessionCaches';
@@ -99,7 +113,8 @@ export class PrivacyNetworkService {
     address: string,
     privateKey: string,
     publicKey: string,
-    at?: NetworkPin
+    at?: NetworkPin,
+    strict = false
   ): Promise<string | null> {
     let pubKey = publicKey;
     if (!pubKey) {
@@ -119,6 +134,13 @@ export class PrivacyNetworkService {
       at
     );
     const cipher = result?.cipher;
+    if (
+      strict &&
+      (!result ||
+        (result.address !== undefined && result.address !== address) ||
+        typeof cipher !== 'string')
+    )
+      throw new Error('Cannot confirm encrypted balance');
     if (!cipher || cipher === '0') return null;
     this._lastCipher = cipher;
     return cipher;
@@ -197,6 +219,7 @@ export class PrivacyNetworkService {
       const cipher = result?.cipher || '0';
       let encryptedBalance = 0;
       let encryptedBalanceRaw = 0;
+      let ownerDisplayRaw: number | undefined;
       let cipherCorrupted = false;
       let cipherLegacy = false;
       // A cipher we could not read is an unknown amount, not zero.
@@ -260,14 +283,16 @@ export class PrivacyNetworkService {
                   // Legacy opens only with the pre-parity keys: not corruption, but private ops
                   // must pause on it.
                   cipherLegacy = pvacManager.lastDecryptLegacy;
-                  this._lastCipher = cipher;
-                  this._decrypted = {
-                    scope,
-                    cipher,
-                    raw: encryptedBalanceRaw,
-                    legacy: cipherLegacy,
-                    at: Date.now(),
-                  };
+                  if (!cipherLegacy) {
+                    this._lastCipher = cipher;
+                    this._decrypted = {
+                      scope,
+                      cipher,
+                      raw: encryptedBalanceRaw,
+                      legacy: cipherLegacy,
+                      at: Date.now(),
+                    };
+                  }
                   logger.debug(
                     `[encBal] decrypted: ${encryptedBalance} OCT${cipherLegacy ? ' (legacy cipher)' : ''} in ${Date.now() - decT0}ms`
                   );
@@ -281,6 +306,35 @@ export class PrivacyNetworkService {
         } catch (e) {
           undecrypted = true;
           logger.error('[encBal] PVAC decrypt failed:', e);
+        }
+        if (
+          (cipherLegacy || cipherCorrupted || undecrypted) &&
+          typeof cipher === 'string' &&
+          cipher.startsWith('hfhe_v1|') &&
+          cipher.length <= 8 * 1024 * 1024
+        ) {
+          try {
+            const { pvacManager } = await import('../pvac/PvacManager');
+            const key = await this._ns.jsonRpcCall('octra_pvacPubkey', [address], true, pin);
+            if (
+              key?.address === address &&
+              (key.pvac_pubkey === null || key.pvac_pubkey === '') &&
+              pvacManager.isReady &&
+              pvacManager.currentKey === privateKey
+            ) {
+              if (cipherLegacy) {
+                encryptedBalance = encryptedBalanceRaw = 0;
+                undecrypted = true;
+              }
+              ownerDisplayRaw = await pvacManager.historicalOwnerDisplay(cipher);
+              if (ownerDisplayRaw !== undefined) {
+                cipherCorrupted = false;
+                undecrypted = true;
+              }
+            }
+          } catch {
+            /* Keep the ordinary failure state if no hint is available. */
+          }
         }
       } else {
         logger.debug('[encBal] no cipher (balance=0 or not encrypted)');
@@ -297,6 +351,7 @@ export class PrivacyNetworkService {
         encryptedRaw: encryptedBalanceRaw,
         total: publicBalance + encryptedBalance,
         cipher: cipher !== '0' ? cipher : undefined,
+        ownerDisplayRaw,
         cipherCorrupted: cipherCorrupted || undefined,
         cipherLegacy: cipherLegacy || undefined,
         decryptSkipped: undecrypted || undefined,
@@ -328,7 +383,8 @@ export class PrivacyNetworkService {
     feeTier: 'recommended' | 'fast' = 'recommended',
     ou?: string,
     txScope?: TxScope,
-    preparedPolicy?: number
+    preparedPolicy?: number,
+    preparedRoute?: SwitchRoute
   ): Promise<string> {
     const { signedTx, nonce, scope } = await this.signKeySwitch(
       address,
@@ -339,7 +395,8 @@ export class PrivacyNetworkService {
       feeTier,
       ou,
       txScope,
-      preparedPolicy
+      preparedPolicy,
+      preparedRoute
     );
     const txId = crypto.randomUUID();
     const response = await chrome.runtime.sendMessage({
@@ -375,7 +432,8 @@ export class PrivacyNetworkService {
     feeTier: 'recommended' | 'fast' = 'recommended',
     ou?: string,
     txScope?: TxScope,
-    preparedPolicy?: number
+    preparedPolicy?: number,
+    preparedRoute?: SwitchRoute
   ): Promise<{ signedTx: SignedTransaction; nonce: number; scope: TxScope }> {
     const scope = txScope ?? (await captureTxScope(address));
     if (scope.address !== address) throw new Error('Sender does not match this wallet');
@@ -388,21 +446,28 @@ export class PrivacyNetworkService {
     // webcli new_key: memo prefix, the first 8 bytes of sha256(pubkey).
     const pubkeyHashPrefix = bytesToHex(pkHashBytes).slice(0, 16);
     const nonce = await this._ns.getNextNonce(address, scope);
-    const signedTx = await this.buildKeySwitchTransaction({
-      from: address,
-      nonce,
-      privateKey,
-      publicKey: publicKey ?? undefined,
-      newPubkeyB64: pvacPubKeyB64,
-      aesKat,
-      pubkeyHashPrefix,
-      migration,
-      policy,
-      feeTier,
-      ou,
-      at: scope,
-    });
-    return { signedTx, nonce: Number(nonce), scope };
+    try {
+      const signedTx = await this.buildKeySwitchTransaction({
+        callerOwnsNonce: true,
+        preparedRoute,
+        from: address,
+        nonce,
+        privateKey,
+        publicKey: publicKey ?? undefined,
+        newPubkeyB64: pvacPubKeyB64,
+        aesKat,
+        pubkeyHashPrefix,
+        migration,
+        policy,
+        feeTier,
+        ou,
+        at: scope,
+      });
+      return { signedTx, nonce: Number(nonce), scope };
+    } catch (error) {
+      this._ns.releaseNonce(address, Number(nonce), scope.networkId);
+      throw error;
+    }
   }
 
   async sourceCipherHash(cipher: string): Promise<string> {
@@ -418,12 +483,20 @@ export class PrivacyNetworkService {
     publicKey: string,
     onProgress?: (msg: string) => void,
     at?: NetworkPin
-  ): Promise<{ migration: Record<string, unknown>; policy: number }> {
+  ): Promise<{ migration: Record<string, unknown>; policy: number; route: SwitchRoute }> {
     const pin = at ?? (await this._ns.resolveNetwork());
     const policy = await proofPolicyFor(address, pin);
     const status = await this._ns.getPvacMigrationStatus(address, pin);
-    if (cipherProofRoute(status)) {
+    const route = switchRoute(
+      status,
+      address,
+      await this._ns.readSigningProfile({ ...pin, address }),
+      policy,
+      'bound'
+    );
+    if (route === 'cipher_proof') {
       return {
+        route,
         migration: await this._cipherProofMigration(
           address,
           privateKey,
@@ -435,18 +508,20 @@ export class PrivacyNetworkService {
         policy,
       };
     }
-    if (!status || status.can_v3_migrate !== true) {
-      throw new Error(
-        `The node has not opened the v3 migration for this account yet (can_v3_migrate=${status?.can_v3_migrate}).`
-      );
-    }
     onProgress?.('Fetching balance...');
     const cipher = await this.fetchCipherOnly(address, privateKey, publicKey, pin);
     if (!cipher) throw new Error('No encrypted balance on-chain');
     const oldPubkeyB64 = await this.getPvacPubkey(address, pin);
     if (!oldPubkeyB64) throw new Error('Registered PVAC pubkey unavailable');
     const { pvacManager } = await import('../pvac/PvacManager');
+    if (
+      (route === 'wallet_renewal' || route === 'bound') &&
+      !(await pvacManager.hasKeyBoundMaterial(cipher))
+    )
+      throw new Error('Wallet renewal requires a key-bound balance');
     const amount = await pvacManager.decryptAsync(cipher);
+    if (pvacManager.lastDecryptCorrupted || !Number.isSafeInteger(amount) || amount < 0)
+      throw new Error('Encrypted balance is unreadable');
     onProgress?.('Building migration proofs (this takes a few minutes)...');
     const build = await pvacManager.buildKeyBoundMigration(
       pvacManager.getCipherBytes(cipher),
@@ -469,7 +544,7 @@ export class PrivacyNetworkService {
     logger.debug(
       `[migrateKeyBound] built + verified payload for ${address.slice(0, 8)}… (source ${String(migration.source_cipher_hash).slice(0, 8)}…)`
     );
-    return { migration, policy };
+    return { migration, policy, route };
   }
 
   // webcli cipher_proof mode: a balance on a historical registered key moves in the key_switch.
@@ -488,7 +563,7 @@ export class PrivacyNetworkService {
     if (!oldPubkeyB64) throw new Error('Registered PVAC pubkey unavailable');
     const { pvacManager } = await import('../pvac/PvacManager');
     const amount = await pvacManager.decryptAsync(cipher);
-    if (!Number.isSafeInteger(amount) || amount < 0) {
+    if (pvacManager.lastDecryptCorrupted || !Number.isSafeInteger(amount) || amount < 0) {
       throw new Error('Historical balance is unreadable');
     }
     onProgress?.('Building migration proofs (this takes a few minutes)...');
@@ -516,6 +591,7 @@ export class PrivacyNetworkService {
       onProgress?: (msg: string) => void;
       scope?: TxScope;
       policy?: number;
+      route?: SwitchRoute;
     }
   ): Promise<{ txHash: string }> {
     const { pvacManager } = await import('../pvac/PvacManager');
@@ -530,7 +606,8 @@ export class PrivacyNetworkService {
       opts?.feeTier ?? 'recommended',
       opts?.ou,
       opts?.scope,
-      opts?.policy
+      opts?.policy,
+      opts?.route
     );
     return { txHash };
   }
@@ -813,6 +890,7 @@ export class PrivacyNetworkService {
     privateKey: string;
     publicKey?: string;
     opType: 'encrypt' | 'decrypt' | 'stealth' | 'claim' | 'key_switch';
+    validateSwitch?: (profile: import('src/utils/octra/txSigning').SigningProfile) => Promise<void>;
     encryptedData: string;
     message?: string;
     ou: string;
@@ -843,7 +921,18 @@ export class PrivacyNetworkService {
       tx.message = params.message.slice(0, 1024);
     }
 
-    return this._ns.signScopedTransaction(tx, params);
+    return this._ns.signScopedTransaction(tx, {
+      ...params,
+      validatePrivate: () =>
+        this.requirePrivateOperation(
+          params.from,
+          params.privateKey,
+          params.publicKey ?? '',
+          params.scope,
+          params.opType,
+          tx.nonce
+        ),
+    });
   }
 
   /** Raw micro-OCT; null when the node could not be read, so the op never runs on a guess. */
@@ -865,6 +954,7 @@ export class PrivacyNetworkService {
     newPubkeyB64: string;
     aesKat: string;
     pubkeyHashPrefix: string;
+    preparedRoute?: SwitchRoute;
     /** Merged into encrypted_data (webcli build_pvac_migration_payload). */
     migration?: Record<string, unknown>;
     policy: number;
@@ -873,21 +963,82 @@ export class PrivacyNetworkService {
     ou?: string;
     at: TxScope;
   }): Promise<SignedTransaction> {
-    let owner = {};
-    if (bindsKey(params.policy)) {
-      const { pvacManager } = await import('../pvac/PvacManager');
-      owner = await pvacManager.makeKeyOwnerProof(params.from, params.policy);
-    }
-    const encryptedData = JSON.stringify({
-      new_pubkey: params.newPubkeyB64,
-      aes_kat: params.aesKat,
-      ...(params.migration ?? {}),
-      ...owner,
-    });
-
+    const { from, at, policy, migration } = params;
+    if (at.address !== from) throw new Error('Sender does not match this wallet');
     const ou =
       params.ou ?? (await this.getKeySwitchFeeQuote(params.feeTier ?? 'recommended', params.at));
     if (!ou) throw new FeeUnavailableError();
+    const kind = !migration ? 'empty' : migration.source_cipher_hash ? 'bound' : 'legacy';
+    const initial = await this._ns.readSigningProfile(at);
+    const route = switchRoute(
+      await this._ns.getPvacMigrationStatus(from, at),
+      from,
+      initial,
+      policy,
+      kind
+    );
+    if (
+      kind === 'bound' &&
+      (params.preparedRoute !== route ||
+        (route === 'cipher_proof') !== (migration?.migration_mode === 'cipher_proof'))
+    )
+      throw new Error('Migration route changed. Prepare the migration again.');
+    let owner = {};
+    if (bindsKey(policy)) {
+      const { pvacManager } = await import('../pvac/PvacManager');
+      owner = await pvacManager.makeKeyOwnerProof(from, policy);
+    }
+    const encryptedData = JSON.stringify(
+      switchFields(route, {
+        ...migration,
+        new_pubkey: params.newPubkeyB64,
+        aes_kat: params.aesKat,
+        ...owner,
+      })
+    );
+    const validateSwitch = async (profile: import('src/utils/octra/txSigning').SigningProfile) => {
+      if (
+        profile.mode !== initial.mode ||
+        profile.chain !== initial.chain ||
+        profile.domain !== initial.domain
+      )
+        throw new Error('Signing profile changed. Review the key update again.');
+      if (kind !== 'legacy') {
+        const latest = await this.fetchCipherOnly(
+          from,
+          params.privateKey,
+          params.publicKey ?? '',
+          at,
+          true
+        );
+        if (
+          kind === 'empty'
+            ? !!latest
+            : !latest || (await this.sourceCipherHash(latest)) !== migration?.source_cipher_hash
+        )
+          throw new Error('Encrypted balance changed. Review the key update again.');
+        if (route === 'wallet_renewal' || route === 'bound') {
+          const { pvacManager } = await import('../pvac/PvacManager');
+          if (!latest || !(await pvacManager.hasKeyBoundMaterial(latest)))
+            throw new Error('Wallet renewal requires a key-bound balance');
+        }
+        if (route === 'wallet_entry') {
+          const key = await this._ns.jsonRpcCall('octra_pvacPubkey', [from], true, at);
+          if (key?.address !== from || (key.pvac_pubkey !== null && key.pvac_pubkey !== ''))
+            throw new Error('Cannot confirm that the wallet has no registered key');
+        }
+      }
+      const current = await this._ns.getPvacMigrationStatus(from, at);
+      if (current && 'proof_math' in current) {
+        if (policyFromStatus(current as unknown as Record<string, unknown>) !== policy)
+          throw new Error('Proof policy changed. Review the key update again.');
+      } else {
+        await requireProofPolicy(policy, from, at, this._ns);
+      }
+      if (switchRoute(current, from, profile, policy, kind) !== route)
+        throw new Error('Key switch permission changed. Review the key update again.');
+    };
+
     logger.debug(`[PrivacyNet.buildKeySwitchTransaction] ou=${ou}`);
 
     return this.buildHfheTransaction({
@@ -901,9 +1052,77 @@ export class PrivacyNetworkService {
       publicKey: params.publicKey,
       opType: 'key_switch',
       encryptedData,
-      message: `encryption key switch | new_key:${params.pubkeyHashPrefix}`,
+      validateSwitch,
+      message:
+        route === 'wallet_entry' || route === 'wallet_renewal'
+          ? route
+          : `encryption key switch | new_key:${params.pubkeyHashPrefix}`,
       ou,
     });
+  }
+
+  async privateOperationState(
+    address: string,
+    privateKey: string,
+    publicKey: string,
+    pin: NetworkPin
+  ): Promise<{ state: PrivateReadiness; cipher: string | null; layers: number }> {
+    const status = await this._ns.getPvacMigrationStatus(address, pin);
+    if (!status || status.address !== address || !status.cipher_class)
+      throw new Error(CHECK_FAILED);
+    const cipher = await this.fetchCipherOnly(address, privateKey, publicKey, pin, true);
+    if (!cipher) {
+      if (status.cipher_class !== 'empty') throw new Error(CHECK_FAILED);
+      return { state: 'empty', cipher: null, layers: 0 };
+    }
+    if (status.cipher_class === 'empty') throw new Error(CHECK_FAILED);
+    if (
+      !isProven(status) ||
+      status.history_recovery ||
+      status.migration_route === 'history_migration'
+    )
+      return { state: 'held', cipher, layers: 0 };
+    const { pvacManager } = await import('../pvac/PvacManager');
+    const bytes = pvacManager.getCipherBytes(cipher);
+    const check = await pvacManager.checkBoundProvable(bytes);
+    const layers = check ? check.baseLayers : await pvacManager.baseLayerCount(bytes);
+    if (!plausibleLayers(layers)) throw new Error(CHECK_FAILED);
+    if (
+      layers >= REQUIRED_COMPACT_LAYERS ||
+      !(await lastPrivateWasSwitch(this._ns, address, pin))
+    ) {
+      return { state: migrationAvailable(status) ? 'migrate' : 'held', cipher, layers };
+    }
+    return { state: 'ready', cipher, layers };
+  }
+
+  // Recheck inside the signer's nonce rollback boundary, even after a long proof.
+  async requirePrivateOperation(
+    address: string,
+    privateKey: string,
+    publicKey: string,
+    pin: NetworkPin,
+    op: string,
+    nonce: number
+  ) {
+    const { state } = await this.privateOperationState(address, privateKey, publicKey, pin);
+    if (state === 'migrate') throw new Error(NEED_RENEWAL);
+    if (state === 'held') throw new Error('Private balance migration is unavailable.');
+    if (state === 'empty' && op !== 'encrypt' && op !== 'claim')
+      throw new Error('No private balance to spend.');
+    const balance = await this._ns.getBalance(address, true, pin);
+    if (
+      !balance.success ||
+      balance.nonce === null ||
+      !Number.isSafeInteger(balance.nonce) ||
+      balance.nonce < 0 ||
+      balance.pendingNonce === null
+    )
+      throw new Error(CHECK_FAILED);
+    const pending =
+      balance.pendingNonce ?? Math.max(balance.nonce, await this._ns.stagingNonce(address, pin));
+    if (nonce !== balance.nonce + 1 || pending !== balance.nonce)
+      throw new Error(WAIT_CONFIRMATION);
   }
 
   async privateSpendBlocker(
@@ -913,21 +1132,14 @@ export class PrivacyNetworkService {
   ): Promise<string | null> {
     try {
       const pin = at ?? (await this._ns.resolveNetwork());
-      const cipher = await this.fetchCipherOnly(address, privateKey, '', pin);
-      if (!cipher) return 'No private balance to send from.';
       const { pvacManager } = await import('../pvac/PvacManager');
-      const bytes = pvacManager.getCipherBytes(cipher);
-      const check = await pvacManager.checkBoundProvable(bytes);
-      const layers = check ? check.baseLayers : await pvacManager.baseLayerCount(bytes);
-      if (layers < REQUIRED_COMPACT_LAYERS) return null;
-      const mig = await this._ns.getPvacMigrationStatus(address, pin);
-      const isV3 = mig?.cipher_class === 'v3' || mig?.cipher_class === 'key_bound';
-      const held = isV3 && mig?.can_key_switch === false && mig?.can_v3_migrate !== true;
-      return held
-        ? 'Private balance is awaiting the network migration. Sends resume once it completes.'
-        : 'Private balance needs a migration before it can be spent. Open the 0xio extension and choose Migrate balance.';
+      await pvacManager.ensureOffscreenReady(privateKey);
+      const { state } = await this.privateOperationState(address, privateKey, '', pin);
+      if (state === 'empty') return 'No private balance to send from.';
+      if (state === 'held') return 'Private balance migration is unavailable.';
+      return state === 'migrate' ? NEED_RENEWAL : null;
     } catch {
-      return null;
+      return CHECK_FAILED;
     }
   }
 
@@ -1182,7 +1394,22 @@ export class PrivacyNetworkService {
       if (resend === 'spent' || resend === 'unreadable') {
         return ledger.claimOutputRefusal(resend === 'spent' ? 'spent' : 'unknown');
       }
-      if (resend === 'resend') return this._sendClaim(scope, outputId, slot.row.tx, null);
+      if (resend === 'resend') {
+        try {
+          await ready();
+          await this.requirePrivateOperation(
+            address,
+            privateKey,
+            '',
+            scope,
+            'claim',
+            slot.row.tx.nonce
+          );
+          return this._sendClaim(scope, outputId, slot.row.tx, null);
+        } catch (error) {
+          return failed(error);
+        }
+      }
     }
     let output: import('../privacy/stealthScan').MatchedStealthOutput;
     try {
@@ -1205,27 +1432,19 @@ export class PrivacyNetworkService {
     } catch (e: unknown) {
       return failed(e);
     }
-    // Each claim adds two base layers; past six even the compact is unprovable and the balance
-    // is lost. Shares the popup's in-flight counter.
     try {
-      const cipher = await this.fetchCipherOnly(address, privateKey, '', scope);
-      if (cipher) {
-        const { pvacManager } = await import('../pvac/PvacManager');
-        const bytes = pvacManager.getCipherBytes(cipher);
-        const check = await pvacManager.checkBoundProvable(bytes);
-        const layers = check ? check.baseLayers : await pvacManager.baseLayerCount(bytes);
-        if (!plausibleLayers(layers)) {
-          return {
-            success: false,
-            error: 'Balance state unreadable - claim blocked to protect the balance',
-          };
-        }
-        await seedClaimBudget(address, cipher, layers, net);
-      } else {
-        await seedClaimBudgetEmpty(address, net);
-      }
-    } catch {}
-    try {
+      const { state, cipher, layers } = await this.privateOperationState(
+        address,
+        privateKey,
+        '',
+        scope
+      );
+      if (state === 'held' || state === 'migrate')
+        return failed(
+          new Error(state === 'held' ? 'Private balance migration is unavailable.' : NEED_RENEWAL)
+        );
+      if (cipher) await seedClaimBudget(address, cipher, layers, net);
+      else await seedClaimBudgetEmpty(address, net);
       const policy = await proofPolicyFor(address, scope);
       const { cipherBytes, commitmentBytes } = await pvacManager.encryptRawAsync(output.amount);
       const zeroProof = await pvacManager.makeBoundProof(
@@ -1243,8 +1462,8 @@ export class PrivacyNetworkService {
         zero_proof: zeroProof,
       });
       await requireProofPolicy(policy, address, scope);
-      const state = await ledger.readClaimOutput(scope, outputId, epoch);
-      if (state !== 'unspent') return ledger.claimOutputRefusal(state);
+      const outputState = await ledger.readClaimOutput(scope, outputId, epoch);
+      if (outputState !== 'unspent') return ledger.claimOutputRefusal(outputState);
       const nonce = await this._ns.getNextNonce(address, scope);
       const signedTx = await this.buildClaimTransaction({
         scope,

@@ -257,6 +257,16 @@ self.onmessage = async (e) => {
         break;
       }
 
+      case 'hasKeyBoundMaterial':
+      case 'historicalOwnerDisplay': {
+        if (!ctx) throw new Error('Worker not initialized');
+        const bytes = new Uint8Array(args.cipherBytes);
+        result = method === 'hasKeyBoundMaterial'
+          ? ctx.hasKeyBoundMaterial(bytes)
+          : Number(ctx.historicalOwnerDisplay(bytes));
+        break;
+      }
+
       case 'decrypt': {
         if (!ctx) throw new Error('Worker not initialized');
         const decCipher = new Uint8Array(args.cipherBytes);

@@ -2,6 +2,14 @@
 
 ## v3.0.7 - unreleased
 
+### Added
+
+- Privacy requires a reviewed migration after each encrypt, decrypt, private send or claim, including the first deposit. A failed balance check offers a retry.
+- Devnet wallets with an approved v3 equality proof can migrate from Privacy when ordinary key switches are disabled.
+- First registration and eligible key renewals use Octra's wallet entry and renewal messages. The wallet checks network permission and the source balance again before signing.
+- Historical balances without a registered key can show a separate unverified amount. It is excluded from spendable funds and proof inputs.
+- Both browser builds bundle pvac-rs 0.3.2. Private submissions refused with HTTP 403 are marked unaccepted.
+
 ### Fixed
 
 - Updated transaction signing to match Octra WebCLI 0.07.00, with network-specific signatures for transfers, batch sends, contract calls and private transactions.

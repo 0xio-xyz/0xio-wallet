@@ -169,7 +169,19 @@ export async function resolveRotationState(
         scope
       );
       const message: unknown = detail?.message;
-      if (typeof message === 'string' && message.toLowerCase().includes(marker)) {
+      let matches = typeof message === 'string' && message.toLowerCase().includes(marker);
+      if (message === 'wallet_entry' || message === 'wallet_renewal') {
+        try {
+          const data =
+            typeof detail.encrypted_data === 'string'
+              ? JSON.parse(detail.encrypted_data)
+              : detail.encrypted_data;
+          matches = data?.new_pubkey === localPubkeyB64;
+        } catch {
+          continue;
+        }
+      }
+      if (matches) {
         return classify(candidate.hash, detail?.timestamp || candidate.timestamp, now);
       }
     }
@@ -240,12 +252,21 @@ export async function resolveKeySwitchMode(
   const status = read.status;
   const cls = status.cipher_class ?? '';
 
+  if (
+    (status.address !== undefined && status.address !== address) ||
+    (status.key_switch_admitted !== undefined && typeof status.key_switch_admitted !== 'boolean')
+  )
+    return { mode: 'blocked', reason: ACCOUNT_STATE_UNREAD };
+  if (cls === 'empty' && status.key_switch_admitted === false && !status.wallet_entry)
+    return { mode: 'blocked', reason: 'Network does not admit ordinary key switch' };
   if (cls === 'empty') return { mode: 'empty_key_switch' };
 
-  if (cls === 'v3' || cls === 'key_bound') {
+  if (cls === 'proven' || cls === 'v3' || cls === 'key_bound') {
     return { mode: 'key_bound_unavailable', keyCurrent: status.key_class === 'current' };
   }
 
+  if (status.key_switch_admitted === false)
+    return { mode: 'blocked', reason: 'Network does not admit ordinary key switch' };
   const replay = status.legacy_public_replay;
   const replayNet = replay?.public_net_raw ?? replay?.public_net;
   if (replay?.can_public_migrate && replayNet != null) {

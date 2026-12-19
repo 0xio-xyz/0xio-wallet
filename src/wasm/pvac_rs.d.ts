@@ -91,6 +91,14 @@ export class PvacContext {
      */
     encrypt_zero_seeded(seed: Uint8Array): Uint8Array;
     /**
+     * WebCLI has_key_proof checks material on every base layer.
+     */
+    hasKeyBoundMaterial(cipher_bytes: Uint8Array): boolean;
+    /**
+     * Display only. Never use this value to authorize a spend or build a proof.
+     */
+    historicalOwnerDisplay(cipher_bytes: Uint8Array): bigint;
+    /**
      * Key-bound zero proof using the elevated KeySwitchRefresh R1CS profile
      * (webcli `make_zero_proof_bound_key_switch`). This is the `old_zero_proof` of a same-key
      * compact-refresh: it proves `amount` against the DEEP on-chain cipher (up to the key-switch
@@ -362,6 +370,8 @@ export interface InitOutput {
     readonly pvaccontext_encrypt_seeded: (a: number, b: number, c: bigint, d: number, e: number) => void;
     readonly pvaccontext_encrypt_zero: (a: number, b: number) => void;
     readonly pvaccontext_encrypt_zero_seeded: (a: number, b: number, c: number, d: number) => void;
+    readonly pvaccontext_hasKeyBoundMaterial: (a: number, b: number, c: number, d: number) => void;
+    readonly pvaccontext_historicalOwnerDisplay: (a: number, b: number, c: number, d: number) => void;
     readonly pvaccontext_makeBoundKeySwitchProof: (a: number, b: number, c: number, d: number, e: bigint, f: number, g: number) => void;
     readonly pvaccontext_makeBoundKeySwitchProofWithPubkey: (a: number, b: number, c: number, d: number, e: number, f: number, g: bigint, h: number, i: number) => void;
     readonly pvaccontext_makeBoundProofWithPubkey: (a: number, b: number, c: number, d: number, e: number, f: number, g: bigint, h: number, i: number) => void;

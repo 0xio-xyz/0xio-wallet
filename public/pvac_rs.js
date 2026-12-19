@@ -427,6 +427,50 @@ export class PvacContext {
         }
     }
     /**
+     * WebCLI has_key_proof checks material on every base layer.
+     * @param {Uint8Array} cipher_bytes
+     * @returns {boolean}
+     */
+    hasKeyBoundMaterial(cipher_bytes) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArray8ToWasm0(cipher_bytes, wasm.__wbindgen_export3);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.pvaccontext_hasKeyBoundMaterial(retptr, this.__wbg_ptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return r0 !== 0;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Display only. Never use this value to authorize a spend or build a proof.
+     * @param {Uint8Array} cipher_bytes
+     * @returns {bigint}
+     */
+    historicalOwnerDisplay(cipher_bytes) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArray8ToWasm0(cipher_bytes, wasm.__wbindgen_export3);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.pvaccontext_historicalOwnerDisplay(retptr, this.__wbg_ptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getBigInt64(retptr + 8 * 0, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            return r0;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * Key-bound zero proof using the elevated KeySwitchRefresh R1CS profile
      * (webcli `make_zero_proof_bound_key_switch`). This is the `old_zero_proof` of a same-key
      * compact-refresh: it proves `amount` against the DEEP on-chain cipher (up to the key-switch

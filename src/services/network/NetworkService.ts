@@ -88,6 +88,8 @@ export interface RpcCallOptions {
 type TxBody = Omit<SignedTransaction, 'signature' | 'public_key'>;
 
 interface TxSigner {
+  validatePrivate?: () => Promise<void>;
+  validateSwitch?: (profile: SigningProfile) => Promise<void>;
   /** The caller handles rollback for a sequence or a proveThenSubmit workflow. */
   callerOwnsNonce?: boolean;
   scope: TxScope;
@@ -142,6 +144,8 @@ const FAILOVER_TIMEOUT_METHODS = new Set([
   'octra_transactionsByAddress',
 ]);
 
+const privateSubmit = (op: unknown) =>
+  typeof op === 'string' && ['key_switch', 'encrypt', 'decrypt', 'stealth', 'claim'].includes(op);
 const SUBMIT_METHODS = new Set(['octra_submit', 'octra_submitBatch']);
 
 type TokenRow = {
@@ -227,6 +231,10 @@ export interface PvacMigrationStatus {
   cipher_format?: string;
   cipher_class?: string;
   key_class?: string;
+  key_switch_admitted?: boolean;
+  wallet_entry?: { chain_id: string; domain: string };
+  history_recovery?: boolean;
+  can_keyed_migrate?: boolean;
   can_key_switch?: boolean;
   can_v3_migrate?: boolean;
   /** Devnet routes with no client support yet (webcli has none): never read as open. */
@@ -522,6 +530,9 @@ export class NetworkService {
         if (e instanceof RpcUnsentError) {
           throw new TxSubmitError('not_accepted', e.message, null, e.fault);
         }
+        if (!batch && e instanceof RpcHttpError && e.status === 403 && privateSubmit(tx.op_type)) {
+          throw new TxSubmitError('not_accepted', e.message);
+        }
         const refusal = submitRefusalOf(e);
         if (!refusal) throw e;
         if (refusal === 'resend' && attempt < SUBMIT_ATTEMPTS) {
@@ -637,6 +648,14 @@ export class NetworkService {
       throw new RpcResponseError(rpcCondition('state'), err);
     }
 
+    if (
+      !response.success &&
+      response.status === 403 &&
+      method === 'octra_submit' &&
+      privateSubmit(params[0]?.op_type)
+    ) {
+      throw new RpcHttpError('Private transaction refused', 403);
+    }
     const verdict =
       !response.success && SUBMIT_METHODS.has(method) && response.status !== 413
         ? rpcErrorOf(response.json)
@@ -1207,6 +1226,17 @@ export class NetworkService {
   async signScopedTransaction(tx: TxBody, signer: TxSigner): Promise<SignedTransaction> {
     try {
       const profile = await this.readSigningProfile(signer.scope);
+      if (tx.op_type === 'key_switch') {
+        if (!signer.validateSwitch || tx.from !== tx.to_ || tx.amount !== '0')
+          throw new TxScopeError('Invalid key switch request');
+        await signer.validateSwitch(profile);
+        await assertTxScope(signer.scope);
+      } else if (privateSubmit(tx.op_type)) {
+        if (tx.from !== signer.scope.address || !signer.validatePrivate)
+          throw new TxScopeError('Missing private balance check');
+        await signer.validatePrivate();
+        await assertTxScope(signer.scope);
+      }
       return this.signBody(tx, signer, profile);
     } catch (error) {
       // The transaction never left this builder. No pending record or submit exists yet.
@@ -1315,6 +1345,13 @@ export class NetworkService {
         }
       }
 
+      if (response.status === 403 && privateSubmit(signedTx.op_type)) {
+        return {
+          success: false,
+          error: SUBMIT_REFUSAL_TEXT.not_accepted,
+          errorType: 'not_accepted',
+        };
+      }
       if (response.status === 413) {
         return {
           success: false,

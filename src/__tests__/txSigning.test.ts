@@ -309,6 +309,24 @@ describe('WebCLI network signatures', () => {
     );
   });
 
+  it('refuses a raw key switch without the permission check', async () => {
+    vi.spyOn(networkService, 'jsonRpcCall').mockResolvedValue(opening);
+    await expect(
+      privacyNetworkService.buildHfheTransaction({
+        scope,
+        from: FROM,
+        to: FROM,
+        amount: '0',
+        nonce: 9,
+        ou: '1000000',
+        opType: 'key_switch',
+        encryptedData: 'demo',
+        privateKey: PRIVATE_KEY,
+        callerOwnsNonce: true,
+      })
+    ).rejects.toThrow('Invalid key switch request');
+  });
+
   it.each([
     [
       'claim',
@@ -335,7 +353,12 @@ describe('WebCLI network signatures', () => {
     async (opType, signature) => {
       vi.spyOn(networkService, 'jsonRpcCall').mockResolvedValue(opening);
       clock.now = 1762300123.456;
+      const check = vi
+        .spyOn(privacyNetworkService, 'requirePrivateOperation')
+        .mockResolvedValue(undefined);
+      const validateSwitch = vi.fn(async () => {});
       const signed = await privacyNetworkService.buildHfheTransaction({
+        validateSwitch,
         scope,
         from: FROM,
         to: opType === 'stealth' ? 'stealth' : FROM,
@@ -347,6 +370,8 @@ describe('WebCLI network signatures', () => {
         message: 'café 🐙',
         privateKey: PRIVATE_KEY,
       });
+      expect(check).toHaveBeenCalledTimes(opType === 'key_switch' ? 0 : 1);
+      expect(validateSwitch).toHaveBeenCalledTimes(opType === 'key_switch' ? 1 : 0);
       expect(signed.signature).toBe(signature);
     }
   );

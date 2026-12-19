@@ -1,3 +1,4 @@
+import { CHECK_FAILED, type PrivateReadiness } from 'src/services/privacy/renewal';
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'src/lib/router';
 import { useTranslation } from 'src/i18n/react';
@@ -56,8 +57,6 @@ const ouToOct = (ou: string) => {
   return (n / 1_000_000).toFixed(6).replace(/\.?0+$/, '');
 };
 
-const canonicalAdvisoryShown = new Set<string>();
-
 const mapExecError = (reason?: string): string => plainError(reason, i18n.t('toast.rejected'));
 
 const PrivacyScreen = () => {
@@ -73,6 +72,7 @@ const PrivacyScreen = () => {
     networkId,
     pvacForeign,
     setPvacForeign,
+    ownerDisplayRaw,
     pvacLegacy,
     markPrivacyOp,
   } = useWallet();
@@ -151,14 +151,10 @@ const PrivacyScreen = () => {
   const [customOU, setCustomOU] = useState<string | null>(null);
 
   const [proofStep, setProofStep] = useState(-1);
-  const [compactState, setCompactState] = useState<'checking' | 'needs-compact' | 'ready'>(
+  const [compactState, setCompactState] = useState<PrivateReadiness | 'checking' | 'unreadable'>(
     'checking'
   );
   const [compactCheckTick, setCompactCheckTick] = useState(0);
-  const compactResolvedRef = useRef<string | null>(null);
-  const [held, setHeld] = useState(false);
-  const [canMigrate, setCanMigrate] = useState(false);
-
   // Registration, layer and hold state describe one wallet on one network. A switch resets them
   // (and closes an open review) so nothing read for the previous scope shows or gets confirmed.
   const scopeKey = `${networkId}:${activeWallet?.address ?? ''}`;
@@ -169,8 +165,6 @@ const PrivacyScreen = () => {
     setViewScope(scopeKey);
     setRegState('checking');
     setCompactState('checking');
-    setHeld(false);
-    setCanMigrate(false);
     setShowReview(false);
     setShowClaimReview(false);
     setClaimPick(null);
@@ -185,9 +179,10 @@ const PrivacyScreen = () => {
     privateBalance,
     showMessage,
     onMigrated: () => {
-      setHeld(false);
-      setCanMigrate(false);
-      setCompactState('ready');
+      privacyNetworkService.clearDecryptCache();
+      setCompactState('checking');
+      setCompactCheckTick((v) => v + 1);
+      refreshBalance();
     },
   });
 
@@ -195,14 +190,19 @@ const PrivacyScreen = () => {
     upgrading: migrate.upgrading,
     migrating: migrate.verifying,
     legacy: pvacLegacy,
-    heldNoMigration: held && !canMigrate,
-    needsMigrate: held || compactState === 'needs-compact',
+    heldNoMigration: compactState === 'held',
+    needsMigrate: compactState === 'migrate',
+    unreadable: compactState === 'unreadable',
     checking: compactState === 'checking',
   });
   const opsBlocking = outranksKeyGate(opsState) ? opsState : null;
 
   const migrateCta = (
-    <PrivacyOpsCta state={opsState === 'ready' ? 'migrate' : opsState} onMigrate={migrate.open}>
+    <PrivacyOpsCta
+      state={opsState === 'ready' ? 'migrate' : opsState}
+      onMigrate={migrate.open}
+      onRetry={() => setCompactCheckTick((v) => v + 1)}
+    >
       <></>
     </PrivacyOpsCta>
   );
@@ -330,69 +330,26 @@ const PrivacyScreen = () => {
     }
   }, [mode, claimStatus]);
 
-  // effect:audited - when the Decrypt tab is open, detect whether the private balance is over-layered
-  // (>= 4 base layers) so the button can offer "Compact balance" before allowing a decrypt.
+  // effect:audited - refresh the same network-scoped gate on all three privacy tabs.
   useEffect(() => {
-    // Proactive: runs on EVERY tab (not just Decrypt) so the layer banner warns before an op
-    // is attempted - each private op adds two layers and past six the balance is unrecoverable.
-    if (!pvacReady || regState !== 'registered') return;
+    if (!pvacReady || regState !== 'registered' || !activeWallet?.privateKey) return;
     let cancelled = false;
-    if (compactResolvedRef.current !== scopeKey) setCompactState('checking');
+    setCompactState('checking');
     (async () => {
-      if (!activeWallet?.privateKey) return;
       try {
         const scope = await captureTxScope(activeWallet.address, networkId);
-        const cipher = await privacyNetworkService.fetchCipherOnly(
+        const { state } = await privacyNetworkService.privateOperationState(
           activeWallet.address,
           activeWallet.privateKey,
           activeWallet.publicKey || '',
           scope
         );
-        if (cancelled) return;
-        if (!cipher) {
-          setCompactState('ready');
-          compactResolvedRef.current = scopeKey;
-          return;
-        }
-        const cipherBytes = pvacManager.getCipherBytes(cipher);
-        // Gate on base-layer count only. webcli (main.cpp:2550-2564) also refreshes a non-canonical
-        // balance, but the devnet v3 bound-migration can't currently produce a canonical cipher, so
-        // blocking on it strands the user in a compact loop.
-        const check = await pvacManager.checkBoundProvable(cipherBytes);
-        if (cancelled) return;
-        const layers = check ? check.baseLayers : await pvacManager.baseLayerCount(cipherBytes);
-        logger.debug(`[Compact] base layers = ${layers}`);
         if (!cancelled) {
-          const nc = check ? check.provable && !check.canonical : false;
-          if (nc && layers < 4 && activeWallet?.address && !canonicalAdvisoryShown.has(scopeKey)) {
-            canonicalAdvisoryShown.add(scopeKey);
-            showMessage(i18n.t('toast.networkUpgrading'), 'info');
-          }
-        }
-        try {
-          const mig = await networkService.getPvacMigrationStatus(activeWallet.address, scope);
-          if (!cancelled) {
-            const isV3 = mig?.cipher_class === 'v3' || mig?.cipher_class === 'key_bound';
-            const stuck = isV3 && layers >= 4 && mig?.can_key_switch === false;
-            setHeld(stuck);
-            setCanMigrate(stuck && mig?.can_v3_migrate === true);
-            setCompactState(layers >= 4 ? 'needs-compact' : 'ready');
-            compactResolvedRef.current = scopeKey;
-            await migrate.resolvePendingRecord();
-          }
-        } catch {
-          if (!cancelled) {
-            setHeld(false);
-            setCanMigrate(false);
-            setCompactState(layers >= 4 ? 'needs-compact' : 'ready');
-            compactResolvedRef.current = scopeKey;
-          }
+          setCompactState(state);
+          await migrate.resolvePendingRecord();
         }
       } catch {
-        if (!cancelled) {
-          setCompactState('ready');
-          compactResolvedRef.current = scopeKey;
-        }
+        if (!cancelled) setCompactState('unreadable');
       }
     })();
     return () => {
@@ -406,6 +363,7 @@ const PrivacyScreen = () => {
     activeWallet?.privateKey,
     networkId,
     privateBalance,
+    claimStatus,
     compactCheckTick,
   ]);
 
@@ -519,36 +477,30 @@ const PrivacyScreen = () => {
   const preOpCheck = async (op: 'encrypt' | 'decrypt', scope: TxScope): Promise<boolean> => {
     if (!activeWallet?.privateKey) return false;
     try {
-      const cipher = await privacyNetworkService.fetchCipherOnly(
+      const { state } = await privacyNetworkService.privateOperationState(
         activeWallet.address,
         activeWallet.privateKey,
         activeWallet.publicKey || '',
         scope
       );
-      if (!cipher) return op === 'encrypt';
-      const bytes = pvacManager.getCipherBytes(cipher);
-      const check = await pvacManager.checkBoundProvable(bytes);
-      const layers = check ? check.baseLayers : await pvacManager.baseLayerCount(bytes);
-      if (layers < 4) return true;
-      // Over the cap: this op would walk the balance toward unrecoverable. Resolve held fresh
-      // so the block message and the button agree.
-      let stuck = false;
-      let canMig = false;
-      try {
-        const mig = await networkService.getPvacMigrationStatus(activeWallet.address, scope);
-        const isV3 = mig?.cipher_class === 'v3' || mig?.cipher_class === 'key_bound';
-        stuck = isV3 && mig?.can_key_switch === false;
-        canMig = stuck && mig?.can_v3_migrate === true;
-      } catch {}
-      setHeld(stuck);
-      setCanMigrate(canMig);
-      setCompactState('needs-compact');
-      compactResolvedRef.current = scopeKey;
-      showMessage(t('toast.migrateFirst'), 'error');
-      return false;
+      if (scopeKeyRef.current !== scopeKey) return false;
+      setCompactState(state);
+      if (state === 'ready' || (state === 'empty' && op === 'encrypt')) return true;
+      showMessage(
+        state === 'held'
+          ? t('toast.awaitingMigration')
+          : state === 'empty'
+            ? 'No private balance to decrypt.'
+            : t('toast.migrateFirst'),
+        'error'
+      );
     } catch {
-      return true;
+      if (scopeKeyRef.current === scopeKey) {
+        setCompactState('unreadable');
+        showMessage(CHECK_FAILED, 'error');
+      }
     }
+    return false;
   };
 
   // The key an op uses must be registered on the op's network. Check-only: an op never submits a
@@ -729,6 +681,7 @@ const PrivacyScreen = () => {
       logger.error('[Encrypt] Error:', error);
       showMessage(plainError(error, t('toast.encryptFailed')), 'error');
     } finally {
+      if (scopeKeyRef.current === scopeKey) setCompactCheckTick((v) => v + 1);
       encryptInFlightRef.current = false;
       setIsEncrypting(false);
       if (proofTimerRef.current) {
@@ -1074,6 +1027,7 @@ const PrivacyScreen = () => {
         showMessage(plainError(error, t('toast.decryptFailed')), 'error');
       }
     } finally {
+      if (scopeKeyRef.current === scopeKey) setCompactCheckTick((v) => v + 1);
       decryptInFlightRef.current = false;
       setIsDecrypting(false);
       setDecryptProgress('');
@@ -1220,6 +1174,13 @@ const PrivacyScreen = () => {
                 }
                 chevron={false}
               />
+              {ownerDisplayRaw !== undefined && (
+                <ListRow
+                  label="Historical (unverified, display only)"
+                  right={<span>{ownerDisplayRaw / 1_000_000} pOCT</span>}
+                  chevron={false}
+                />
+              )}
               <ListRow
                 label="Private"
                 right={
@@ -1533,11 +1494,7 @@ const PrivacyScreen = () => {
             <button onClick={openBlockedDetails} style={blockedBtnStyle}>
               Encrypt paused
             </button>
-          ) : compactState === 'checking' ? (
-            <PrivacyOpsCta state="checking" onMigrate={migrate.open}>
-              <></>
-            </PrivacyOpsCta>
-          ) : compactState === 'needs-compact' ? (
+          ) : opsState !== 'ready' ? (
             migrateCta
           ) : (
             <button
@@ -1560,11 +1517,7 @@ const PrivacyScreen = () => {
             <button onClick={openBlockedDetails} style={blockedBtnStyle}>
               Decrypt paused
             </button>
-          ) : compactState === 'checking' ? (
-            <PrivacyOpsCta state="checking" onMigrate={migrate.open}>
-              <></>
-            </PrivacyOpsCta>
-          ) : compactState === 'needs-compact' ? (
+          ) : opsState !== 'ready' ? (
             migrateCta
           ) : (
             <button

@@ -1,3 +1,4 @@
+import { CHECK_FAILED } from 'src/services/privacy/renewal';
 import React, { useState, useEffect, useRef } from 'react';
 import { useRecipientContacts } from 'src/hooks/wallet/useRecipientContacts';
 import useMountEffect from 'src/hooks/ui/useMountEffect';
@@ -176,7 +177,7 @@ const SendScreen = () => {
   const [showOUModal, setShowOUModal] = useState(false);
   const [checkingCompact, setCheckingCompact] = useState(false);
   const [privateSendGate, setPrivateSendGate] = useState<
-    'unknown' | 'ready' | 'migrate' | 'held' | 'legacy'
+    'unknown' | 'ready' | 'migrate' | 'held' | 'legacy' | 'unreadable'
   >('unknown');
   const [gateRevision, setGateRevision] = useState(0);
   const migrate = useMigrateBalance({
@@ -186,7 +187,7 @@ const SendScreen = () => {
     privateBalance: privateBalance ?? null,
     showMessage,
     onMigrated: () => {
-      setPrivateSendGate('ready');
+      setPrivateSendGate('unknown');
       setGateRevision((v) => v + 1);
       refreshBalance();
     },
@@ -1000,21 +1001,16 @@ const SendScreen = () => {
           if (!cancelled) setPrivateSendGate('legacy');
           return;
         }
-        const { held, canMigrate } = await privateSpendHeld();
-        if (held) {
-          if (!cancelled) setPrivateSendGate(canMigrate ? 'migrate' : 'held');
-          return;
-        }
-        const needs = await privateSpendNeedsCompact();
-        if (!cancelled) setPrivateSendGate(needs ? 'migrate' : 'ready');
+        const state = await privateSendReadiness();
+        if (!cancelled) setPrivateSendGate(state);
       } catch {
-        if (!cancelled) setPrivateSendGate('ready');
+        if (!cancelled) setPrivateSendGate('unreadable');
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [isFHE, privateBalance, activeWallet?.address, pvacLegacy, gateRevision]);
+  }, [isFHE, privateBalance, activeWallet?.address, networkId, pvacLegacy, gateRevision]);
 
   if (isWatchOnly) {
     return (
@@ -1035,49 +1031,17 @@ const SendScreen = () => {
     );
   }
 
-  const privateSpendNeedsCompact = async (): Promise<boolean> => {
-    try {
-      if (!activeWallet?.privateKey) return false;
-      const pin = await resolveNetworkPin(networkId);
-      await pvacManager.initialize(activeWallet.privateKey);
-      const cipher = await privacyNetworkService.fetchCipherOnly(
-        activeWallet.address,
-        activeWallet.privateKey,
-        activeWallet.publicKey || '',
-        pin
-      );
-      if (!cipher) return false;
-      const bytes = pvacManager.getCipherBytes(cipher);
-      const check = await pvacManager.checkBoundProvable(bytes);
-      const layers = check ? check.baseLayers : await pvacManager.baseLayerCount(bytes);
-      return layers >= 4;
-    } catch {
-      return false;
-    }
-  };
-
-  const privateSpendHeld = async (): Promise<{ held: boolean; canMigrate: boolean }> => {
-    try {
-      if (!activeWallet?.privateKey) return { held: false, canMigrate: false };
-      const pin = await resolveNetworkPin(networkId);
-      const mig = await networkService.getPvacMigrationStatus(activeWallet.address, pin);
-      const isV3 = mig?.cipher_class === 'v3' || mig?.cipher_class === 'key_bound';
-      if (!isV3 || mig?.can_key_switch !== false) return { held: false, canMigrate: false };
-      const cipher = await privacyNetworkService.fetchCipherOnly(
-        activeWallet.address,
-        activeWallet.privateKey,
-        activeWallet.publicKey || '',
-        pin
-      );
-      if (!cipher) return { held: false, canMigrate: false };
-      const bytes = pvacManager.getCipherBytes(cipher);
-      const check = await pvacManager.checkBoundProvable(bytes);
-      const layers = check ? check.baseLayers : await pvacManager.baseLayerCount(bytes);
-      const stuck = layers >= 4;
-      return { held: stuck, canMigrate: stuck && mig?.can_v3_migrate === true };
-    } catch {
-      return { held: false, canMigrate: false };
-    }
+  const privateSendReadiness = async () => {
+    if (!activeWallet?.privateKey) throw new Error(CHECK_FAILED);
+    const pin = await resolveNetworkPin(networkId);
+    await pvacManager.initialize(activeWallet.privateKey);
+    const { state } = await privacyNetworkService.privateOperationState(
+      activeWallet.address,
+      activeWallet.privateKey,
+      activeWallet.publicKey || '',
+      pin
+    );
+    return state === 'empty' ? 'ready' : state;
   };
 
   const opsState =
@@ -1089,6 +1053,7 @@ const SendScreen = () => {
           legacy: privateSendGate === 'legacy',
           heldNoMigration: privateSendGate === 'held',
           needsMigrate: privateSendGate === 'migrate',
+          unreadable: privateSendGate === 'unreadable',
           checking: checkingCompact || privateSendGate === 'unknown',
         });
 
@@ -1118,24 +1083,23 @@ const SendScreen = () => {
         return;
       }
       setCheckingCompact(true);
-      const holdState = await privateSpendHeld();
-      if (holdState.held) {
-        setCheckingCompact(false);
-        setPrivateSendGate(holdState.canMigrate ? 'migrate' : 'held');
-        showMessage(
-          holdState.canMigrate ? t('toast.migrateFirst') : t('toast.awaitingMigration'),
-          'error'
-        );
+      try {
+        const state = await privateSendReadiness();
+        setPrivateSendGate(state);
+        if (state !== 'ready') {
+          showMessage(
+            state === 'migrate' ? t('toast.migrateFirst') : t('toast.awaitingMigration'),
+            'error'
+          );
+          return;
+        }
+      } catch {
+        setPrivateSendGate('unreadable');
+        showMessage(CHECK_FAILED, 'error');
         return;
-      }
-      const needs = await privateSpendNeedsCompact();
-      if (needs) {
+      } finally {
         setCheckingCompact(false);
-        showMessage(t('toast.migrateFirst'), 'error');
-        setPrivateSendGate('migrate');
-        return;
       }
-      setCheckingCompact(false);
       // Inputs are fixed from here: prove while the review is read, so confirm signs and sends.
       reviewScopeRef.current = await captureTxScope(activeWallet.address, networkId);
       if (recipientSettled && sendOu) {
@@ -2094,7 +2058,14 @@ const SendScreen = () => {
               />
             )}
           </button>
-          <PrivacyOpsCta state={opsState} onMigrate={migrate.open}>
+          <PrivacyOpsCta
+            state={opsState}
+            onMigrate={migrate.open}
+            onRetry={() => {
+              setPrivateSendGate('unknown');
+              setGateRevision((v) => v + 1);
+            }}
+          >
             <button
               onClick={handleReview}
               disabled={sendBlocked}

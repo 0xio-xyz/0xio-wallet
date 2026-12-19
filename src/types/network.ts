@@ -25,6 +25,8 @@ export interface EncryptedBalanceResult {
   encryptedRaw: number;
   total: number;
   cipher?: string;
+  /** Unverified hint. Excluded from encrypted, total, history, caches and proofs. */
+  ownerDisplayRaw?: number;
   cipherCorrupted?: boolean;
   /** Cipher written by an older (pre-canonical-parity) build: readable via the legacy fallback
    *  keys, but private ops must not touch it until it can be re-encrypted. */

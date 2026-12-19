@@ -3,7 +3,7 @@ import type { PvacMigrationRead } from '../network/NetworkService';
 
 /**
  * The network's PVAC proof policy, read exactly as the webcli does (main.cpp read_proof_policy,
- * lib/pvac_migration.hpp, 52fca46): bit 0 = wide challenge reduction, bit 1 = proofs bound to
+ * lib/pvac_migration.hpp, 8788a535): bit 0 = wide challenge reduction, bit 1 = proofs bound to
  * the registered key. A network that announces neither refuses every private op.
  */
 
@@ -44,7 +44,7 @@ export function policyFromStatus(status: Record<string, unknown>): number {
 export function policyFromRuntime(runtime: unknown): number {
   if (
     isObject(runtime) &&
-    runtime.schema === 'octra-runtime-release-v1' &&
+    runtime.schema === 'octra-runtime-release' &&
     runtime.chain_id === 'octra-devnet-9871-cluster' &&
     runtime.consensus_rules_id === 'finalized_rejection_commitment' &&
     runtime.consensus_profile === 16 &&
@@ -133,13 +133,11 @@ export function forgetProofPolicies(): void {
 /** webcli octra::cipher_route: a proven balance on a historical key migrates by cipher proof. */
 export function cipherProofRoute(status: unknown): boolean {
   if (!isObject(status)) return false;
-  const proven =
-    status.cipher_format === 'proven' ||
-    (!('cipher_format' in status) && status.cipher_class === 'v3');
+
   return (
     status.cipher_proof_rule === 'active' &&
     status.can_cipher_proof_migrate === true &&
-    proven &&
+    status.cipher_class === 'proven' &&
     status.key_class === 'historical'
   );
 }

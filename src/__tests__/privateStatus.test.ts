@@ -46,7 +46,17 @@ describe('private status', () => {
 
   it('is open as soon as a route this wallet can run opens', () => {
     for (const open of [
-      { can_v3_migrate: true },
+      {
+        cipher_class: 'v3',
+        migration_route: undefined as string | undefined,
+        can_v3_migrate: true,
+      },
+      {
+        cipher_class: 'proven',
+        migration_route: 'keyed_migration',
+        key_switch_admitted: false,
+        proof_key: true,
+      },
       { legacy_public_replay: { can_public_migrate: true } },
       { can_key_switch: true },
     ]) {
@@ -56,6 +66,7 @@ describe('private status', () => {
 
   it('stays held on routes without client support, so Home agrees with Privacy', () => {
     for (const unsupported of [
+      { can_v3_migrate: true },
       { can_owner_proof_migrate: true },
       { can_cipher_proof_migrate: true },
       { can_owner_proof_migrate: true, can_cipher_proof_migrate: true },

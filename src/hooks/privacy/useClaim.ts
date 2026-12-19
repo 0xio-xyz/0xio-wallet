@@ -15,7 +15,6 @@ import {
   remainingClaims,
   consumeClaimSlot,
   refundClaimSlot,
-  plausibleLayers,
 } from 'src/services/privacy/claimBudget';
 import {
   assertTxScope,
@@ -48,39 +47,16 @@ async function safeClaimBudget(
   scope: TxScope
 ): Promise<{ budget: number | null; heldBlocked: boolean }> {
   const net = scope.networkId;
-  try {
-    // Read on the claim's own network: seeding one network's budget from the other's cipher
-    // would corrupt it.
-    const cipher = await privacyNetworkService.fetchCipherOnly(
-      wallet.address,
-      wallet.privateKey,
-      wallet.publicKey || '',
-      scope
-    );
-    if (!cipher) {
-      // RPC succeeded, no cipher yet: a first-time claimer. True cap for B=0 is three claims.
-      await seedClaimBudgetEmpty(wallet.address, net);
-      return { budget: await remainingClaims(wallet.address, net), heldBlocked: false };
-    }
-    const bytes = pvacManager.getCipherBytes(cipher);
-    const check = await pvacManager.checkBoundProvable(bytes);
-    const layers = check ? check.baseLayers : await pvacManager.baseLayerCount(bytes);
-    if (!plausibleLayers(layers)) return { budget: 0, heldBlocked: false }; // nonsense: fail CLOSED
-    // Fresh held gate (webcli re-checks before every op): at >= 4 layers a claim walks the
-    // balance toward the unrecoverable cap while the node refuses the compact that could fold
-    // it back - block instead of offering a compact the node would reject.
-    if (layers >= 4) {
-      try {
-        const mig = await networkService.getPvacMigrationStatus(wallet.address, scope);
-        const isV3 = mig?.cipher_class === 'v3' || mig?.cipher_class === 'key_bound';
-        if (isV3 && mig?.can_key_switch === false) return { budget: 0, heldBlocked: true };
-      } catch {}
-    }
-    await seedClaimBudget(wallet.address, cipher, layers, net);
-    return { budget: await remainingClaims(wallet.address, net), heldBlocked: false };
-  } catch {
-    return { budget: null, heldBlocked: false }; // transport failure only: single-claim fail-open
-  }
+  const { state, cipher, layers } = await privacyNetworkService.privateOperationState(
+    wallet.address,
+    wallet.privateKey,
+    wallet.publicKey || '',
+    scope
+  );
+  if (state === 'held' || state === 'migrate') return { budget: 0, heldBlocked: state === 'held' };
+  if (cipher) await seedClaimBudget(wallet.address, cipher, layers, net);
+  else await seedClaimBudgetEmpty(wallet.address, net);
+  return { budget: await remainingClaims(wallet.address, net), heldBlocked: false };
 }
 
 export type PrivateOutput = MatchedStealthOutput;
@@ -270,8 +246,19 @@ export const useClaim = (params: {
     );
 
   /** The saved bytes again, same nonce and hash: the slot and nonce were spent the first time. */
-  const resendSaved = (row: ClaimRow, output: PrivateOutput, scope: TxScope) =>
-    queueClaim(output, row.tx as SignedTransaction, scope);
+  const resendSaved = async (row: ClaimRow, output: PrivateOutput, scope: TxScope) => {
+    if (!activeWallet?.privateKey || !row.tx || activeWallet.address !== scope.address)
+      throw new Error('Missing claim wallet or transaction');
+    await privacyNetworkService.requirePrivateOperation(
+      scope.address,
+      activeWallet.privateKey,
+      activeWallet.publicKey || '',
+      scope,
+      'claim',
+      row.tx.nonce
+    );
+    return queueClaim(output, row.tx, scope);
+  };
 
   const claimFeeProblem = (): string | null => {
     if (!feeRaw) {

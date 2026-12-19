@@ -39,7 +39,7 @@ const devnet = { networkId: 'devnet' as const, rpcUrl: 'https://dev' };
 const mainnet = { networkId: 'mainnet' as const, rpcUrl: 'https://main' };
 
 const RUNTIME = {
-  schema: 'octra-runtime-release-v1',
+  schema: 'octra-runtime-release',
   chain_id: 'octra-devnet-9871-cluster',
   consensus_rules_id: 'finalized_rejection_commitment',
   consensus_profile: 16,
@@ -98,7 +98,7 @@ describe('the devnet runtime fallback', () => {
   });
 
   it.each([
-    ['schema', 'octra-runtime-release-v2'],
+    ['schema', 'octra-runtime-release-v1'],
     ['chain_id', 'octra-mainnet'],
     ['consensus_rules_id', 'other'],
     ['consensus_profile', 15],
@@ -192,13 +192,14 @@ describe('the cipher proof route', () => {
   const route = {
     cipher_proof_rule: 'active',
     can_cipher_proof_migrate: true,
-    cipher_format: 'proven',
+    cipher_class: 'proven',
     key_class: 'historical',
   };
   it('opens only for a proven balance on a historical key', () => {
     expect(cipherProofRoute(route)).toBe(true);
-    const { cipher_format: _f, ...noFormat } = route;
-    expect(cipherProofRoute({ ...noFormat, cipher_class: 'v3' })).toBe(true);
+    const { cipher_class: _f, ...noFormat } = route;
+    expect(cipherProofRoute({ ...noFormat, cipher_class: 'v3' })).toBe(false);
+    expect(cipherProofRoute({ ...noFormat, cipher_format: 'proven' })).toBe(false);
     expect(cipherProofRoute({ ...noFormat, cipher_class: 'key_bound' })).toBe(false);
     expect(cipherProofRoute({ ...route, cipher_format: 'legacy', cipher_class: 'v3' })).toBe(false);
     expect(cipherProofRoute({ ...route, key_class: 'current' })).toBe(false);
@@ -210,7 +211,13 @@ describe('the cipher proof route', () => {
 
 describe('key_switch under a key binding policy', () => {
   const build = async (policy: number) => {
-    const privacy = new PrivacyNetworkService({} as never);
+    const privacy = new PrivacyNetworkService({
+      readSigningProfile: async () => ({ mode: 'historical' }),
+      getPvacMigrationStatus: async () => ({
+        address: A,
+        legacy_public_replay: { can_public_migrate: true },
+      }),
+    } as never);
     const hfhe = vi.spyOn(privacy, 'buildHfheTransaction').mockResolvedValue({} as never);
     await privacy.buildKeySwitchTransaction({
       at: { ...mainnet, address: A },

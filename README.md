@@ -40,7 +40,7 @@ npm run build:firefox  # Firefox -> dist-firefox/
 
 Load unpacked: Chrome -> `chrome://extensions` (Developer Mode) -> Load unpacked -> `dist/`. Firefox -> `about:debugging` -> Load Temporary Add-on -> `dist-firefox/manifest.json`.
 
-The wallet needs no API keys: the hosted 0xio services serve wallet reads without one, limited per IP. The PVAC WASM ships prebuilt in `public/` and `src/wasm/`.
+The wallet needs no API keys: the hosted 0xio services serve wallet reads without one, limited per IP. The threaded PVAC WASM ships in `public/` and `src/wasm/`. Firefox uses the single-threaded build in `build/pvac-single/`. See [PVAC compatibility](docs/pvac-compatibility.md).
 
 Lint, typecheck, format and test commands are in [CONTRIBUTING.md](CONTRIBUTING.md).
 

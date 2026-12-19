@@ -1,3 +1,4 @@
+import { migrationAvailable } from '../pvac/keySwitchPolicy';
 import type { networkService } from '../network/NetworkService';
 
 type MigrationStatus = NonNullable<
@@ -13,10 +14,10 @@ export function privateStatusOf(status: MigrationStatus | null | undefined): Pri
   if (!status || typeof status.cipher_class !== 'string') return null;
   if (status.cipher_class === 'empty') return { kind: 'empty', reason: null };
   const routeOpen =
-    status.can_key_switch === true ||
-    status.can_v3_migrate === true ||
+    (status.key_switch_admitted ?? status.can_key_switch) === true ||
+    migrationAvailable(status) ||
     status.legacy_public_replay?.can_public_migrate === true;
-  if (status.can_key_switch === false && !routeOpen) {
+  if ((status.key_switch_admitted ?? status.can_key_switch) === false && !routeOpen) {
     const reason = status.legacy_public_replay?.reason || status.reason || null;
     return { kind: 'held', reason };
   }

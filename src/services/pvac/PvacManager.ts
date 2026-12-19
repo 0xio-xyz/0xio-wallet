@@ -1514,6 +1514,44 @@ export class PvacManager {
     return sanitized;
   }
 
+  private async inspectHistorical(
+    method: 'historicalOwnerDisplay' | 'hasKeyBoundMaterial',
+    cipher: string
+  ) {
+    const cipherBytes = this.getCipherBytes(cipher);
+    if (this.workers.some((w) => w.ready)) return this._workerCall(method, { cipherBytes });
+    await this._ensureOffscreen();
+    return this._offscreenCall(method, { cipherBytes: Array.from(cipherBytes) });
+  }
+
+  async hasKeyBoundMaterial(cipher: string): Promise<boolean> {
+    return (await this.inspectHistorical('hasKeyBoundMaterial', cipher)) === true;
+  }
+
+  // Never write historical hints into the normal decrypt cache or its legacy/corruption flags.
+  async historicalOwnerDisplay(cipher: string): Promise<number | undefined> {
+    if (this._hasRemoteEngine) {
+      try {
+        const response = await this._remoteCall(
+          'historicalOwnerDisplay',
+          { cipher: bytesToBase64(this.getCipherBytes(cipher)) },
+          120000
+        );
+        const raw = response?.owner_display_raw;
+        if (
+          typeof raw === 'string' &&
+          /^(0|[1-9]\d{0,15})$/.test(raw) &&
+          Number(raw) <= MAX_BALANCE_RAW
+        )
+          return Number(raw);
+      } catch {
+        /* Older desktop hosts lack this method. Use the extension worker. */
+      }
+    }
+    const raw = await this.inspectHistorical('historicalOwnerDisplay', cipher);
+    return Number.isSafeInteger(raw) && raw >= 0 && raw <= MAX_BALANCE_RAW ? raw : undefined;
+  }
+
   async decryptAsync(cipherStr: string): Promise<number> {
     const existing = this._decryptInflight.get(cipherStr);
     if (existing) {
@@ -2779,10 +2817,12 @@ export class PvacManager {
       // Workers first: the check is cheap there, and the old main-ctx path lazily built a
       // full WASM context with a ~7s keygen ON THE MAIN THREAD - it froze every input in
       // the popup (6.6s INP) the first time any screen ran the layer check.
-      if (this.workers.length > 0) {
-        const raw = await this._workerCall('checkBoundProvable', {
-          cipherBytes: Array.from(cipherBytes),
-        });
+      if (this.workers.length > 0 || (this.offscreenReady && this.offscreenPort)) {
+        const args = { cipherBytes: Array.from(cipherBytes) };
+        const raw =
+          this.workers.length > 0
+            ? await this._workerCall('checkBoundProvable', args)
+            : await this._offscreenCall('checkBoundProvable', args);
         if (raw === null || raw === undefined) return null;
         const parsed = JSON.parse(raw);
         return {

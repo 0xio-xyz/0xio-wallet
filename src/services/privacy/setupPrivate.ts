@@ -10,7 +10,11 @@ export interface SetupPrivateLocal {
 export interface SetupPrivateReads {
   pending: () => Promise<boolean>;
   remoteKey: () => Promise<string | null>;
-  migration: () => Promise<{ can_key_switch?: boolean } | null>;
+  migration: () => Promise<{
+    can_key_switch?: boolean;
+    wallet_entry?: unknown;
+    key_switch_admitted?: boolean;
+  } | null>;
   feeRaw: () => Promise<string | null>;
 }
 
@@ -26,7 +30,13 @@ export async function checkSetupPrivate(
     if (!fee || local.publicRaw < Number(fee)) return null;
     if ((await reads.remoteKey()) !== null) return null;
     const status = await reads.migration();
-    if (!status || status.can_key_switch === false) return null;
+    if (
+      !status ||
+      (!status.wallet_entry &&
+        (status.key_switch_admitted === false ||
+          (status.key_switch_admitted === undefined && status.can_key_switch === false)))
+    )
+      return null;
     return fee;
   } catch {
     return null;

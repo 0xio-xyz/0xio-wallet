@@ -84,6 +84,7 @@ interface WalletContextValue {
   networkId: NetworkId;
   pvacForeign: boolean;
   setPvacForeign: (value: boolean) => void;
+  ownerDisplayRaw?: number;
   pvacLegacy: boolean;
   setPvacLegacy: (value: boolean) => void;
   markPrivacyOp: () => void;
@@ -180,6 +181,7 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
   // Encrypted balance readable only via the legacy (pre-canonical-parity) keys: written by an
   // older build. NOT corruption - but private ops must pause on it (layering onto it would
   // corrupt it beyond either keyset).
+  const [ownerDisplayRaw, setOwnerDisplayRaw] = useState<number>();
   const [pvacLegacy, setPvacLegacy] = useState(false);
   const pvacCheckDoneRef = useRef<string | null>(null);
 
@@ -286,6 +288,7 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
     resetShown(scope, cached);
     pvacManager.pvacForeign = false;
     setPvacForeignState(false);
+    setOwnerDisplayRaw(undefined);
     setPvacLegacy(false);
     pvacCheckDoneRef.current = null;
   };
@@ -310,6 +313,7 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
         // show here. The refresh below re-derives both for the new network.
         pvacManager.pvacForeign = false;
         setPvacForeignState(false);
+        setOwnerDisplayRaw(undefined);
         setPvacLegacy(false);
         pvacCheckDoneRef.current = null;
         const addr = activeWalletRef.current?.address;
@@ -554,6 +558,7 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
     resetShown('');
     pvacCheckDoneRef.current = null;
     setPvacForeignState(false);
+    setOwnerDisplayRaw(undefined);
     setPvacLegacy(false);
   };
 
@@ -734,7 +739,9 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
 
             // If decrypt was skipped (proof generation in progress), preserve the
             // current private balance to prevent overwriting optimistic updates with 0
-            if (result.decryptSkipped) {
+            if (result.ownerDisplayRaw !== undefined) {
+              if (applySnapshot(scope, readAt, pubBal, null, null)) markPrivateFailed(scope);
+            } else if (result.decryptSkipped) {
               applyPublic(scope, readAt, pubBal);
               logger.debug(
                 `[refreshBalance] #${epoch} UI SET (${networkAtStart}) pub=${pubBal}, priv=KEPT (decrypt skipped) - ${Date.now() - t0}ms`
@@ -764,7 +771,8 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
 
             if (isStale()) return;
 
-            setPvacLegacy(result.cipherLegacy === true);
+            setOwnerDisplayRaw(result.ownerDisplayRaw);
+            setPvacLegacy(result.cipherLegacy === true || result.ownerDisplayRaw !== undefined);
 
             // Corruption fallback: if decrypt produced garbage, trigger key switch overlay
             // Grace period: skip corruption check for 60s after encrypt/decrypt to avoid
@@ -1147,6 +1155,7 @@ export const WalletProvider = ({ children }: { children: React.ReactNode }) => {
         networkId,
         pvacForeign,
         setPvacForeign,
+        ownerDisplayRaw,
         pvacLegacy,
         setPvacLegacy,
         markPrivacyOp,

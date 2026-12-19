@@ -612,6 +612,13 @@ chrome.runtime.onConnect.addListener((port) => {
           result = await encryptSeeded(args);
           break;
 
+        case 'checkBoundProvable':
+        case 'hasKeyBoundMaterial':
+        case 'historicalOwnerDisplay':
+          if (!workers.length) throw new Error('Offscreen not initialized');
+          result = await workerCall(workers[0], method, { cipherBytes: args.cipherBytes });
+          break;
+
         case 'decrypt':
           result = await decrypt(args);
           break;

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Mascot } from 'src/shared/ui/Mascot';
 
 export type PrivacyOpsState =
+  | 'unreadable'
   | 'checking'
   | 'legacy'
   | 'held'
@@ -17,6 +18,7 @@ export interface PrivacyOpsInput {
   heldNoMigration: boolean;
   needsMigrate: boolean;
   checking?: boolean;
+  unreadable?: boolean;
 }
 
 export function resolvePrivacyOpsState(i: PrivacyOpsInput): PrivacyOpsState {
@@ -24,6 +26,7 @@ export function resolvePrivacyOpsState(i: PrivacyOpsInput): PrivacyOpsState {
   if (i.migrating) return 'migrating';
   if (i.legacy) return 'legacy';
   if (i.heldNoMigration) return 'held';
+  if (i.unreadable) return 'unreadable';
   if (i.checking) return 'checking';
   if (i.needsMigrate) return 'migrate';
   return 'ready';
@@ -63,11 +66,20 @@ const PRIMARY = {
 interface Props {
   state: PrivacyOpsState;
   onMigrate: () => void;
+  onRetry?: () => void;
   children: ReactNode;
 }
 
-export default function PrivacyOpsCta({ state, onMigrate, children }: Props) {
+export default function PrivacyOpsCta({ state, onMigrate, onRetry, children }: Props) {
   if (state === 'ready') return <>{children}</>;
+
+  if (state === 'unreadable') {
+    return (
+      <button style={PRIMARY} onClick={onRetry}>
+        Retry private balance check
+      </button>
+    );
+  }
 
   if (state === 'checking') {
     return (

@@ -1,5 +1,5 @@
 // Firefox build (dist-firefox/) - separate from vite.config.js so the Chrome pipeline stays
-// untouched. Prereq: non-threaded PVAC WASM staged in wasm-firefox/ (the threaded build needs
+// untouched. Prereq: non-threaded PVAC WASM staged in build/pvac-single/ (the threaded build needs
 // SharedArrayBuffer, which Firefox extensions don't have).
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -12,7 +12,7 @@ import { toFirefoxManifest, loadBaseManifest } from './build/firefox-manifest.mj
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = 'dist-firefox';
-const WASM_STAGE = resolve(__dirname, 'wasm-firefox');
+const WASM_STAGE = resolve(__dirname, 'build/pvac-single');
 
 const KEEP_CONSOLE = process.env.DEBUG === '1' || process.env.DEBUG === 'true';
 
@@ -50,25 +50,12 @@ function swapNonThreadedWasm() {
     apply: 'build',
     closeBundle() {
       const targets = ['pvac_rs.js', 'pvac_rs_bg.wasm'];
-      let missing = false;
-      for (const f of targets) {
-        const src = resolve(WASM_STAGE, f);
-        const dst = resolve(__dirname, OUT_DIR, f);
-        if (existsSync(src)) {
-          copyFileSync(src, dst);
-        } else {
-          missing = true;
-          // eslint-disable-next-line no-console
-          console.warn(
-            `\n[firefox build] MISSING non-threaded ${f} in wasm-firefox/ - the bundled THREADED ` +
-              `one cannot instantiate on Firefox. Stage it: cd ../pvac-rs && ./build-wasm.sh --no-copy, ` +
-              `then node build/sync-firefox-wasm.mjs\n`
-          );
-        }
+      const glue = readFileSync(resolve(WASM_STAGE, 'pvac_rs.js'), 'utf8');
+      if (glue.includes('initThreadPool') || !glue.includes('historicalOwnerDisplay')) {
+        throw new Error('Firefox requires the single-threaded PVAC 0.3.2 build');
       }
-      if (!missing) {
-        // eslint-disable-next-line no-console
-        console.log('[firefox build] swapped in non-threaded PVAC WASM from wasm-firefox/');
+      for (const f of targets) {
+        copyFileSync(resolve(WASM_STAGE, f), resolve(__dirname, OUT_DIR, f));
       }
       // snippets/ = wasm-bindgen-rayon worker helpers from the THREADED build in public/:
       // the non-threaded pvac_rs.js never references them.

@@ -1,3 +1,4 @@
+import type { SwitchRoute } from 'src/services/pvac/keySwitchPolicy';
 import { useEffect, useRef, useState } from 'react';
 import { networkService, privacyNetworkService } from 'src/services/network/NetworkService';
 import {
@@ -64,7 +65,7 @@ export function useMigrateBalance(params: {
   // chrome.storage.session: the popup page dies on every close, so an in-memory cache would
   // lose the 2-3 minutes of proof work a TTL-expired submit needs back. Session storage
   // survives popup reopens and clears on browser restart.
-  const payloadKey = (addr: string) => `pvac_mig_payload_${networkId}_${addr}`;
+  const payloadKey = (addr: string) => `pvac_mig_payload_v2_${networkId}_${addr}`;
 
   const resolvePendingRecord = async (): Promise<boolean> => {
     if (!activeWallet?.address) {
@@ -157,8 +158,15 @@ export function useMigrateBalance(params: {
     try {
       const stored = (await chrome.storage.session.get(payloadKey(activeWallet.address)))?.[
         payloadKey(activeWallet.address)
-      ] as { sourceHash: string; migration: Record<string, unknown>; policy?: number } | undefined;
-      if (stored?.migration && typeof stored.policy === 'number') {
+      ] as
+        | {
+            sourceHash: string;
+            migration: Record<string, unknown>;
+            policy?: number;
+            route?: SwitchRoute;
+          }
+        | undefined;
+      if (stored?.migration && stored.route && typeof stored.policy === 'number') {
         const cipher = await privacyNetworkService.fetchCipherOnly(
           activeWallet.address,
           activeWallet.privateKey,
@@ -229,14 +237,18 @@ export function useMigrateBalance(params: {
       );
       let migration: Record<string, unknown> | undefined;
       let policy: number | undefined;
+      let route: SwitchRoute | undefined;
       let feeTier: 'recommended' | 'fast' = 'recommended';
       if (reusing) {
         try {
           const stored = (await chrome.storage.session.get(payloadKey(addr)))?.[
             payloadKey(addr)
-          ] as { migration: Record<string, unknown>; policy?: number } | undefined;
+          ] as
+            | { migration: Record<string, unknown>; policy?: number; route?: SwitchRoute }
+            | undefined;
           policy = stored?.policy;
-          migration = typeof policy === 'number' ? stored?.migration : undefined;
+          route = stored?.route;
+          migration = route && typeof policy === 'number' ? stored?.migration : undefined;
         } catch (e: any) {
           logger.warn(`[Migrate] cached payload read failed (${e?.message ?? e}) - building fresh`);
           migration = undefined;
@@ -258,6 +270,7 @@ export function useMigrateBalance(params: {
         );
         migration = built.migration;
         policy = built.policy;
+        route = built.route;
         logger.info(
           `[Migrate] payload built + locally verified in ${Math.round((Date.now() - buildT0) / 1000)}s (source=${String(built.migration.source_cipher_hash).slice(0, 8)}…)`
         );
@@ -267,6 +280,7 @@ export function useMigrateBalance(params: {
               sourceHash: String(built.migration.source_cipher_hash),
               migration,
               policy,
+              route,
             },
           });
           logger.debug('[Migrate] payload cached for TTL-expiry retry');
@@ -282,7 +296,7 @@ export function useMigrateBalance(params: {
         pub,
         migration,
         // Pay exactly the fee the popup displayed.
-        { feeTier, ou: feeRaw, onProgress: (m) => setProgress(m), scope, policy }
+        { feeTier, ou: feeRaw, onProgress: (m) => setProgress(m), scope, policy, route }
       );
       logger.info(`[Migrate] submitted key_switch ${txHash.slice(0, 8)}… (tier=${feeTier})`);
       // Record the in-flight upgrade so the CTA shows "Upgrade in progress" even after the
