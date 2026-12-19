@@ -46,6 +46,7 @@ const MainScreen = () => {
   const {
     activeWallet,
     refreshBalance,
+    showMessage,
     isLoading,
     networkId,
     balance,
@@ -247,9 +248,10 @@ const MainScreen = () => {
           networkId={networkId}
           feeRaw={shownSheet.feeRaw}
           onClose={closeSheet}
-          onDone={() => {
+          onDone={(pending) => {
             closeSheet();
             setupPrivate.recheck();
+            if (pending) showMessage(t('privacy.setupStillConfirming'), 'info');
           }}
         />
       )}

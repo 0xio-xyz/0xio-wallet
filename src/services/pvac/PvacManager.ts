@@ -1,7 +1,12 @@
 import { base64ToBytes, bytesToBase64, strToBytes } from 'src/lib/encoding';
 import { logger } from 'src/utils/logger';
 import { ZeroXIOConfig, type NetworkId } from 'src/utils/config';
-import { getPendingKeySwitch, pubkeyHashPrefix, recordPendingKeySwitch } from './keySwitchService';
+import {
+  clearPendingKeySwitch,
+  getPendingKeySwitch,
+  pubkeyHashPrefix,
+  recordPendingKeySwitch,
+} from './keySwitchService';
 import { pvacMasterSeed } from './pvacMasterSeed';
 import {
   forgetPairing,
@@ -3019,7 +3024,7 @@ export class PvacManager {
               registerFeeRaw,
               scope
             );
-            await recordPendingKeySwitch(scope, txId);
+            await recordPendingKeySwitch(scope, txId, 'setup');
             logger.debug(`[PvacManager ${ts()}] PVAC key_switch registration submitted (${txId})`);
             // The key isn't applied until the tx confirms; stop here so the caller doesn't run a
             // privacy op against an unregistered key (the node would reject it).
@@ -3030,6 +3035,9 @@ export class PvacManager {
             throw setupErr;
           }
         } else {
+          const pending = await getPendingKeySwitch(scope);
+          if (pending?.kind === 'setup') await clearPendingKeySwitch(scope, pending.txId);
+          await assertStillOn();
           if (!this.lastDecryptCorrupted) {
             this.pvacForeign = false;
           } else {

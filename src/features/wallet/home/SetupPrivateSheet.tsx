@@ -26,7 +26,7 @@ const SetupPrivateSheet = ({
   networkId: NetworkId;
   feeRaw: string;
   onClose: () => void;
-  onDone: () => void;
+  onDone: (pending: boolean) => void;
 }) => {
   const { t } = useTranslation();
   const [phase, setPhase] = useState<Phase>('idle');
@@ -64,11 +64,11 @@ const SetupPrivateSheet = ({
         );
       }
       setPhase('idle');
-      onDone();
+      onDone(false);
     } catch (err: unknown) {
       if ((err as Error)?.name === 'PvacSetupPending') {
         setPhase('idle');
-        onDone();
+        onDone(true);
         return;
       }
       setError(

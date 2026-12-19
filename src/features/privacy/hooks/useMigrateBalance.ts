@@ -76,7 +76,8 @@ export function useMigrateBalance(params: {
     const pin = await resolveNetworkPin(networkId as NetworkId);
     const keyScope = { networkId, address: activeWallet.address };
     const rec = await getPendingKeySwitch(keyScope);
-    if (rec) {
+    // A confirmed first registration can precede the key read. Only setup resolves it.
+    if (rec && rec.kind !== 'setup') {
       const age = Date.now() - rec.submittedAt;
       let status = '';
       try {
@@ -119,6 +120,10 @@ export function useMigrateBalance(params: {
     const keyScope = { networkId, address: activeWallet.address };
     try {
       const rec = await getPendingKeySwitch(keyScope);
+      if (rec?.kind === 'setup') {
+        showMessage(i18n.t('privacy.setupStillConfirming'), 'info');
+        return;
+      }
       if (rec && Date.now() - rec.submittedAt < MIGRATION_PENDING_WINDOW_MS) {
         let status = '';
         try {

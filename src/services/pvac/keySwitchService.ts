@@ -17,11 +17,12 @@ export interface PendingKeySwitch {
   networkId?: string;
   txId: string;
   submittedAt: number;
-  /** What the key_switch does. 'rotation' changes the registered pubkey - "keys match" proves
+  /** 'setup' is a first registration. Wait for its key to become visible even after confirmation.
+   *  'rotation' changes the registered pubkey - "keys match" proves
    *  it completed. 'migration' is a SAME-KEY switch (compact refresh / bound migration): keys
    *  match the whole time it is in staging, so only its tx status may settle it. Records
    *  written before this field exists are treated as rotations. */
-  kind?: 'rotation' | 'migration';
+  kind?: 'setup' | 'rotation' | 'migration';
 }
 
 type PendingMap = Record<string, PendingKeySwitch>;
@@ -62,7 +63,7 @@ async function save(map: PendingMap): Promise<void> {
 export async function recordPendingKeySwitch(
   scope: KeySwitchScope,
   txId: string,
-  kind: 'rotation' | 'migration' = 'rotation'
+  kind: PendingKeySwitch['kind'] = 'rotation'
 ): Promise<void> {
   const { networkId, address } = scope;
   const map = await load();

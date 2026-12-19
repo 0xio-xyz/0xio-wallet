@@ -612,7 +612,7 @@ export class PrivacyNetworkService {
     return { txHash };
   }
 
-  private _pvacPubkeyCache: Map<string, { value: string | null; time: number }> = new Map();
+  private _pvacPubkeyCache: Map<string, { value: string; time: number }> = new Map();
   private _pvacPubkeyInFlight: Map<string, Promise<string | null>> = new Map();
 
   clearPvacPubkeyCache(address?: string): void {
@@ -641,7 +641,14 @@ export class PrivacyNetworkService {
     const promise = (async () => {
       try {
         const result = await this._ns.jsonRpcCall('octra_pvacPubkey', [address], undefined, pin);
-        const value = result?.pvac_pubkey || null;
+        const value = result?.pvac_pubkey;
+        if (
+          (result?.address !== undefined && result.address !== address) ||
+          (value !== null && typeof value !== 'string')
+        )
+          throw new Error('Invalid PVAC public key response');
+        // Home checks before setup. A miss can change as soon as the transaction confirms.
+        if (!value) return null;
         this._pvacPubkeyCache.set(key, { value, time: Date.now() });
         return value;
       } finally {

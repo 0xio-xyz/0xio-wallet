@@ -7,7 +7,7 @@ import Header from 'src/shared/ui/Header';
 import { useWallet } from 'src/contexts/WalletContext';
 import { networkService, privacyNetworkService } from 'src/services/network/NetworkService';
 import { pvacManager } from 'src/services/pvac/PvacManager';
-import { getPendingKeySwitch } from 'src/services/pvac/keySwitchService';
+import { setupPending } from 'src/services/privacy/setupPrivateReads';
 import {
   assertTxScope,
   captureTxScope,
@@ -307,7 +307,7 @@ const PrivacyScreen = () => {
         if (registered) {
           setRegState('registered');
         } else {
-          const pending = await getPendingKeySwitch({ networkId, address: activeWallet.address });
+          const pending = await setupPending(networkId, activeWallet.address);
           if (!cancelled) setRegState(pending ? 'pending' : 'unregistered');
         }
         logger.debug('[PrivacyScreen] PVAC registration checked in background');
@@ -321,6 +321,21 @@ const PrivacyScreen = () => {
       cancelled = true;
     };
   }, [pvacReady, regState, networkId, activeWallet?.address, activeWallet?.privateKey]);
+
+  // effect:audited - Home and Privacy both use the same read-only registration check.
+  // Stop on wallet changes, unmount, or after three minutes. Manual refresh stays available.
+  const checksLeft = useRef(36);
+  useEffect(() => {
+    checksLeft.current = 36;
+  }, [scopeKey, showRegister]);
+  useEffect(() => {
+    if (regState !== 'pending' || regBusy || !checksLeft.current) return;
+    const timer = setTimeout(() => {
+      checksLeft.current--;
+      setRegState('checking');
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [regState, regBusy, scopeKey]);
 
   // effect:audited - schedules claim eligibility check via rAF when mode/status changes
   useEffect(() => {
@@ -520,7 +535,7 @@ const PrivacyScreen = () => {
       return false;
     }
     if (registered) return true;
-    const pending = await getPendingKeySwitch(scope);
+    const pending = await setupPending(scope.networkId, scope.address);
     setRegState(pending ? 'pending' : 'unregistered');
     showMessage(
       pending
@@ -725,7 +740,7 @@ const PrivacyScreen = () => {
     try {
       setRegProgress('Submitting key switch');
       try {
-        await pvacManager.verifyRegistration(
+        const registered = await pvacManager.verifyRegistration(
           address,
           privateKey,
           publicKey,
@@ -734,34 +749,15 @@ const PrivacyScreen = () => {
           networkId,
           feeRaw
         );
-        setRegState('registered');
+        if (scopeKeyRef.current !== scopeKey) return;
+        setPvacForeign(pvacManager.pvacForeign);
+        setRegState(registered ? 'registered' : 'checking');
         setShowRegister(false);
         return;
       } catch (err: any) {
         if (err?.name !== 'PvacSetupPending') throw err;
+        if (scopeKeyRef.current !== scopeKey) return;
         setRegState('pending');
-      }
-      setRegProgress('Waiting for confirmation');
-      let confirmed = false;
-      for (let i = 0; i < 36 && !confirmed; i++) {
-        await new Promise((r) => setTimeout(r, 5000));
-        setRegProgress(`Waiting for chain confirmation (${i + 1})...`);
-        privacyNetworkService.clearPvacPubkeyCache(address);
-        confirmed = await pvacManager
-          .verifyRegistration(
-            address,
-            privateKey,
-            publicKey,
-            privacyNetworkService,
-            false,
-            networkId
-          )
-          .catch(() => false);
-      }
-      if (confirmed) {
-        setRegState('registered');
-        setShowRegister(false);
-      } else {
         setShowRegister(false);
         showMessage(t('privacy.setupStillConfirming'), 'info');
       }
@@ -772,32 +768,6 @@ const PrivacyScreen = () => {
       setRegBusy(false);
       setRegProgress('');
       passwordManager.resumeAutoLock();
-    }
-  };
-
-  const refreshRegistration = async () => {
-    if (!activeWallet?.privateKey) return;
-    setRegBusy(true);
-    try {
-      privacyNetworkService.clearPvacPubkeyCache(activeWallet.address);
-      const registered = await pvacManager.verifyRegistration(
-        activeWallet.address,
-        activeWallet.privateKey,
-        activeWallet.publicKey,
-        privacyNetworkService,
-        false,
-        networkId
-      );
-      if (registered) {
-        setRegState('registered');
-      } else {
-        showMessage(t('privacy.setupStillConfirming'), 'info');
-      }
-    } catch (err) {
-      logger.warn('Setup check failed:', err);
-      showMessage(t('toast.setupCheckFailed'), 'error');
-    } finally {
-      setRegBusy(false);
     }
   };
 
@@ -1444,7 +1414,7 @@ const PrivacyScreen = () => {
         {(mode === MODE.ENCRYPT || mode === MODE.DECRYPT) && regState === 'pending' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <button
-              onClick={refreshRegistration}
+              onClick={() => setRegState('checking')}
               disabled={regBusy}
               style={{
                 width: '100%',

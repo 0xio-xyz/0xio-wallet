@@ -8,7 +8,13 @@ import {
   type TxScope,
 } from 'src/services/network/txScope';
 import { TransactionQueue } from 'src/background/services/txQueue';
-import { NetworkService, pendingTxInScope } from 'src/services/network/NetworkService';
+import {
+  NetworkService,
+  networkService,
+  pendingTxInScope,
+} from 'src/services/network/NetworkService';
+import { PrivacyNetworkService } from 'src/services/network/PrivacyNetworkService';
+import { setupPending } from 'src/services/privacy/setupPrivateReads';
 import { PvacManager } from 'src/services/pvac/PvacManager';
 import {
   clearPendingKeySwitch,
@@ -170,6 +176,86 @@ describe('PVAC registration cache', () => {
     getPvacPubkey: vi.fn(
       async (_addr: string, at: { networkId: string }) => byNetwork[at.networkId]
     ),
+  });
+
+  it('sees a Home setup from Encrypt immediately, even if the pending record already cleared', async () => {
+    const pm = new PvacManager();
+    vi.spyOn(pm, 'getPublicKeyAsync').mockResolvedValue('LOCAL');
+    const ns = new NetworkService();
+    const rpc = vi.spyOn(ns, 'jsonRpcCall').mockResolvedValue({ address: A, pvac_pubkey: null });
+    const svc = new PrivacyNetworkService(ns);
+    const submit = vi.spyOn(svc, 'registerPvacViaKeySwitch').mockResolvedValue('setup-tx');
+    const scope = await captureTxScope(A);
+    expect(await svc.getPvacPubkey(A, scope)).toBeNull();
+    const register = () => pm.verifyRegistration(A, 'pk', 'pub', svc, true, 'mainnet', '49000');
+    await expect(register()).rejects.toMatchObject({ name: 'PvacSetupPending' });
+    await clearPendingKeySwitch(scope, 'setup-tx');
+    rpc.mockResolvedValue({ address: A, pvac_pubkey: 'LOCAL' });
+    expect(await pm.verifyRegistration(A, 'pk', 'pub', svc)).toBe(true);
+    await register();
+    expect(submit).toHaveBeenCalledTimes(1);
+    rpc.mockClear();
+    expect(await svc.getPvacPubkey(A, scope)).toBe('LOCAL');
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('does not interpret a malformed key reply as permission to register', async () => {
+    const ns = new NetworkService();
+    const rpc = vi.spyOn(ns, 'jsonRpcCall');
+    const svc = new PrivacyNetworkService(ns);
+    const scope = await captureTxScope(A);
+    for (const result of [null, {}, { pvac_pubkey: false }, { address: B, pvac_pubkey: null }]) {
+      rpc.mockResolvedValueOnce(result);
+      await expect(svc.getPvacPubkey(A, scope)).rejects.toThrow();
+    }
+  });
+
+  it('keeps setup pending during key propagation, then clears it only for the matching key', async () => {
+    const scope = await captureTxScope(A);
+    const pm = new PvacManager();
+    vi.spyOn(pm, 'getPublicKeyAsync').mockResolvedValue('LOCAL');
+    const svc = {
+      ...remote({ mainnet: null }),
+      registerPvacViaKeySwitch: vi.fn(async () => 'one'),
+    };
+    const register = () => pm.verifyRegistration(A, 'pk', 'pub', svc, true, 'mainnet', '49000');
+    await expect(register()).rejects.toMatchObject({ name: 'PvacSetupPending' });
+    expect(await getPendingKeySwitch(scope)).toMatchObject({ kind: 'setup', txId: 'one' });
+    const lookup = vi.spyOn(networkService, 'getTransactionStatus');
+    try {
+      for (const status of ['pending', 'unknown', 'error', 'confirmed']) {
+        lookup.mockResolvedValue({ status, confirmed: status === 'confirmed' });
+        expect(await setupPending('mainnet', A)).toBe(true);
+        expect(await pm.verifyRegistration(A, 'pk', 'pub', svc)).toBe(false);
+        await expect(register()).rejects.toMatchObject({ name: 'PvacSetupPending' });
+      }
+      expect(svc.registerPvacViaKeySwitch).toHaveBeenCalledTimes(1);
+      svc.getPvacPubkey.mockResolvedValue('LOCAL');
+      expect(await pm.verifyRegistration(A, 'pk', 'pub', svc)).toBe(true);
+      expect(await getPendingKeySwitch(scope)).toBeNull();
+      await recordPendingKeySwitch(scope, 'two', 'migration');
+      pm.clearRegistrationCache();
+      expect(await pm.verifyRegistration(A, 'pk', 'pub', svc)).toBe(true);
+      expect(await getPendingKeySwitch(scope)).toMatchObject({ txId: 'two' });
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  it('offers a retry only for the failed setup on this network', async () => {
+    const scope = await captureTxScope(A);
+    await recordPendingKeySwitch(scope, 'setup', 'setup');
+    const lookup = vi.spyOn(networkService, 'getTransactionStatus');
+    try {
+      lookup.mockResolvedValue({ status: 'rejected', txHash: 'other', confirmed: false });
+      expect(await setupPending('mainnet', A)).toBe(true);
+      expect(await setupPending('devnet', A)).toBe(false);
+      lookup.mockResolvedValue({ status: 'rejected', txHash: 'setup', confirmed: false });
+      expect(await setupPending('mainnet', A)).toBe(false);
+      expect(await getPendingKeySwitch(scope)).toBeNull();
+    } finally {
+      lookup.mockRestore();
+    }
   });
 
   it('a verdict on one network is never reused on another', async () => {

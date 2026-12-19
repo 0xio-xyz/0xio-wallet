@@ -25,7 +25,7 @@ const SendResult = ({
   const { t } = useTranslation();
   return (
     <div className="flex! h-full! flex-col! bg-(--bg)! animate-in! fade-in! duration-200!">
-      <Header title={t('action.send')} showSettings={false} />
+      <Header title={t('action.send')} showSettings={false} showMenu={false} />
       <div
         className="flex! flex-1! flex-col! items-center! justify-center! text-center!"
         style={{ gap: '14px', padding: '0 var(--gutter)' }}

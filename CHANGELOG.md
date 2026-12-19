@@ -1,6 +1,6 @@
 # Changelog
 
-## v3.0.7 - unreleased
+## v3.0.7 - 2026-12-19
 
 ### Added
 
@@ -12,6 +12,8 @@
 
 ### Fixed
 
+- The transaction progress and result screens no longer show the Wallet List button.
+- Encrypt checks for the newly registered private key after setup from Home. While the key is pending, the wallet shows a status check and keeps the one-time setup fee out of the review.
 - Updated transaction signing to match Octra WebCLI 0.07.00, with network-specific signatures for transfers, batch sends, contract calls and private transactions.
 - The wallet verifies the chain ID and signing domain before signing, including requests from connected sites.
 - Transaction detail shows a token amount with the token's own decimals and symbol, and no amount when the contract is not a token.
