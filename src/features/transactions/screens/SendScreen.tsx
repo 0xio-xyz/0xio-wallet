@@ -37,7 +37,6 @@ import {
   maxSendable,
   octraTxUrl,
   pollTxOutcome,
-  resolveSendOu,
   sendIssues,
   stageAfterError,
   tokenBalanceFromRaw,
@@ -48,6 +47,7 @@ import {
 } from 'src/features/transactions/sendStage';
 import { middleCut } from 'src/features/wallet/add/format';
 import FeeSheet from 'src/features/transactions/components/FeeSheet';
+import { usePersistedOU } from 'src/hooks/transactions/usePersistedOU';
 import { NameRow, NameToCard } from 'src/features/transactions/components/NameRecipient';
 import {
   assertNamedSend,
@@ -192,7 +192,6 @@ const SendScreen = () => {
       refreshBalance();
     },
   });
-  const [customOU, setCustomOU] = useState('');
 
   const [proofStep, setProofStep] = useState(-1);
   const [proofElapsed, setProofElapsed] = useState(0);
@@ -465,18 +464,14 @@ const SendScreen = () => {
 
   const feeOp = feeOpType(isFHE, isCustomToken);
   const feeKey = `${networkId}:${feeOp}`;
-  const [pickedFeeKey, setPickedFeeKey] = useState(feeKey);
-  if (pickedFeeKey !== feeKey) {
-    setPickedFeeKey(feeKey);
-    setCustomOU('');
-  }
   const sendFee = useLiveFee(feeOp, networkId, sendStage === 'review');
   const liveFee = sendFee.state === 'loading' ? undefined : sendFee.quote;
-  const sendOu = resolveSendOu(customOU, liveFee?.recommended);
+  const pickedFee = usePersistedOU(feeKey, liveFee);
+  const sendOu = pickedFee.ou;
   const feeReadFailed = !sendOu && liveFee === null && sendFee.state !== 'unsupported';
   const feePresets = feeTiers(liveFee);
   const retryFee = sendFee.retry;
-  const feeIsCustom = !!sendOu && sendOu === customOU;
+  const feeIsCustom = pickedFee.custom;
 
   const sendKind = isFHE ? 'private' : isCustomToken ? 'token' : 'public';
   const singleSpendable = isCustomToken ? selectedToken.balance : isFHE ? privateBalance : balance;
@@ -2015,14 +2010,14 @@ const SendScreen = () => {
         <div className="shrink-0!" style={{ padding: '8px var(--gutter) 16px' }}>
           <button
             onClick={() =>
-              feeReadFailed ? retryFee() : liveFee ? setShowOUModal(true) : undefined
+              feeReadFailed ? retryFee() : liveFee || feeIsCustom ? setShowOUModal(true) : undefined
             }
             className="group! flex! items-center! justify-between! w-full!"
             style={{
               background: 'none',
               border: 'none',
               padding: '4px 0 12px',
-              cursor: feeReadFailed || liveFee ? 'pointer' : 'default',
+              cursor: feeReadFailed || liveFee || feeIsCustom ? 'pointer' : 'default',
             }}
           >
             <span style={{ fontSize: '11px', color: 'var(--fg-3)' }}>
@@ -2043,7 +2038,7 @@ const SendScreen = () => {
                 ) : (
                   <FeeValue state={sendFee.state} text={`${feeOct} OCT`} ageMs={sendFee.ageMs} />
                 )}
-                {liveFee && <ChevronDown size={12} />}
+                {(liveFee || feeIsCustom) && <ChevronDown size={12} />}
               </span>
             ) : (
               <FeeValue
@@ -2170,7 +2165,7 @@ const SendScreen = () => {
         presets={feePresets}
         defaultOu={liveFee?.recommended}
         minOu={liveFee?.minimum}
-        onSave={setCustomOU}
+        onSave={(ou, mode) => pickedFee.setOU(ou, mode)}
         onClose={() => setShowOUModal(false)}
       />
     </div>

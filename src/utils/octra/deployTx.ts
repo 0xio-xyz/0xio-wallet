@@ -1,9 +1,10 @@
 import { isOctAddress } from './address';
-import { MIN_OU, parseBaseUnits } from './dappTx';
+import { DEPLOY_MAX_OU, deployBaseOu, parseDeployOu } from './feePolicy';
+
+export { DEPLOY_MAX_OU, deployBaseOu, parseDeployOu } from './feePolicy';
 
 export const DEPLOY_MAX_CODE_BYTES = 512 * 1024;
 export const DEPLOY_MAX_PARAMS_CHARS = 64 * 1024;
-export const DEPLOY_MAX_OU = 50_000_000n;
 
 const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 
@@ -11,17 +12,6 @@ export function base64DecodedLength(value: string): number | null {
   if (!value || value.length % 4 !== 0 || !BASE64_RE.test(value)) return null;
   const pad = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
   return (value.length / 4) * 3 - pad;
-}
-
-/** webcli's size-based deploy fee: 200000 OU plus 1000 OU per started KiB of payload. */
-export function deployBaseOu(payloadChars: number): bigint {
-  return 200_000n + BigInt(Math.ceil(payloadChars / 1024)) * 1000n;
-}
-
-export function parseDeployOu(value: unknown): bigint | null {
-  const ou = parseBaseUnits(value);
-  if (ou == null || ou < MIN_OU || ou > DEPLOY_MAX_OU) return null;
-  return ou;
 }
 
 // A lone surrogate has no UTF-8 form, so the node could never rebuild the signed bytes.

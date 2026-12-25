@@ -40,7 +40,11 @@ import {
 } from '../services/signingKey';
 import { takeSiteBudget } from '../services/siteBudget';
 import { activeNetworkHasPrivacy } from '../services/networkPrivacy';
-import { FEE_UNAVAILABLE, reviewedFeeError, siteFeeOu } from '../../utils/octra/dappTx';
+import {
+  FEE_UNAVAILABLE,
+  reviewedFeeError,
+  siteFeeOu,
+} from '../../utils/octra/feePolicy';
 import { toUnits } from '../../utils/amount';
 import {
   clearPendingKeySwitch,
@@ -1139,7 +1143,7 @@ export async function handleDAppRequest(
           sendResponse({ success: false, error: { code: 'INVALID_PARAMS', message: txReq.error } });
           return;
         }
-        const txFeeOp = txReq.tx.op_type === 'call' ? 'call' : 'transfer';
+        const txFeeOp = txReq.tx.op_type === 'call' ? 'call' : 'standard';
         const txFee = await siteFee(txFeeOp, _txRequest.ou, txSigner.scope);
         if (txFee.ok === false) {
           sendResponse({ success: false, error: txFee.error });
@@ -3071,7 +3075,7 @@ export async function handleDAppRequest(
           return;
         }
         const stParams = stReq.tx;
-        const stFeeOp = stParams.op_type === 'call' ? 'call' : 'transfer';
+        const stFeeOp = stParams.op_type === 'call' ? 'call' : 'standard';
         const stFee = await siteFee(stFeeOp, stParamsEarly.ou, stSigner.scope);
         if (stFee.ok === false) {
           sendResponse({ success: false, error: stFee.error });

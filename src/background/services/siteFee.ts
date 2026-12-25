@@ -1,8 +1,13 @@
 import { networkService } from 'src/services/network/NetworkService';
 import type { NetworkPin } from 'src/services/network/txScope';
-import { FEE_UNAVAILABLE, reviewedFeeError, siteFeeOu } from 'src/utils/octra/dappTx';
+import {
+  FEE_UNAVAILABLE,
+  reviewedFeeError,
+  siteFeeOu,
+  type SiteFeeOp,
+} from 'src/utils/octra/feePolicy';
 
-export type SiteFeeOp = 'transfer' | 'call' | 'stealth' | 'claim' | 'deploy';
+export type { SiteFeeOp } from 'src/utils/octra/feePolicy';
 
 export interface SiteFeeRefusal {
   code: string;

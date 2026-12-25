@@ -1,7 +1,12 @@
 import { PACKAGE_REQUIRED } from 'src/utils/octra/txSigning';
 import { logger } from 'src/utils/logger';
-import { DEPLOY_MAX_OU, deployBaseOu } from 'src/utils/octra/deployTx';
-import { FEE_CHANGED, FEE_UNAVAILABLE, feeFloor } from 'src/utils/octra/dappTx';
+import {
+  DEPLOY_MAX_OU,
+  FEE_CHANGED,
+  FEE_UNAVAILABLE,
+  deployBaseOu,
+  feeFloor,
+} from 'src/utils/octra/feePolicy';
 import { networkService } from '../network/NetworkService';
 import { isSubmitVerdict } from '../network/txOutcome';
 import { localTxHash } from 'src/utils/octra/txHash';

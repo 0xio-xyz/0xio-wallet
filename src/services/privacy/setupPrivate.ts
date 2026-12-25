@@ -1,4 +1,4 @@
-import { FEE_FLOORS } from '../network/feeQuotes';
+import { FEE_FLOORS } from 'src/utils/octra/feePolicy';
 
 export interface SetupPrivateLocal {
   privacy: boolean;

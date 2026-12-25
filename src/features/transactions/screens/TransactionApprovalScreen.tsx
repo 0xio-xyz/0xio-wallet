@@ -4,12 +4,11 @@ import { useTranslation } from 'src/i18n/react';
 import { sanitizeText, sanitizeUrl } from 'src/lib/sanitize';
 import { fromUnits } from 'src/utils/amount';
 import {
-  FEE_UNAVAILABLE,
   parseBaseUnits,
-  parseOu,
   parsePrivateAmount,
   resolveTxMemo,
 } from 'src/utils/octra/dappTx';
+import { FEE_UNAVAILABLE, parseOu } from 'src/utils/octra/feePolicy';
 import { reviewArgs } from 'src/utils/octra/dappTxRequest';
 import { isOctAddress } from 'src/utils/octra/address';
 import FeeValue from 'src/shared/ui/FeeValue';

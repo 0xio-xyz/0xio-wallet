@@ -48,7 +48,7 @@ describe('stage after a send error', () => {
 
 describe('one fee per send', () => {
   it('picks the op type the node quotes', () => {
-    expect(feeOpType(false, false)).toBe('transfer');
+    expect(feeOpType(false, false)).toBe('standard');
     expect(feeOpType(false, true)).toBe('call');
     expect(feeOpType(true, false)).toBe('stealth');
   });

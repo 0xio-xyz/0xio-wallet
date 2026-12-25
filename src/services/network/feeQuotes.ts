@@ -1,11 +1,15 @@
 import { RpcHttpError, RpcResponseError } from './txOutcome';
 import type { NetworkPin } from './txScope';
+import { parseFeeQuote, type FeeQuote } from 'src/utils/octra/feePolicy';
 
-export interface FeeQuote {
-  minimum: string;
-  recommended: string;
-  fast?: string;
-}
+export {
+  FEE_FLOORS,
+  MAX_FEE_RAW,
+  feeFloorFor,
+  parseFeeQuote,
+  validFeeQuote,
+  type FeeQuote,
+} from 'src/utils/octra/feePolicy';
 
 export const FEE_LIVE_MS = 30_000;
 export const FEE_SIGN_MS = 60_000;
@@ -34,72 +38,6 @@ export const feeReadBusy = (e: unknown): boolean => {
   if (e instanceof RpcHttpError) return [429, 502, 503, 504].includes(e.status);
   return !(e instanceof RpcResponseError);
 };
-
-/** Per-op fee floors in raw OU, the webcli's: the node refuses less. */
-export const FEE_FLOORS: Readonly<Record<string, number>> = {
-  key_switch: 5_000,
-  encrypt: 5_000,
-  decrypt: 5_000,
-  stealth: 5_000,
-  claim: 3_000,
-};
-
-export const MAX_FEE_RAW = 10_000_000;
-
-const MAX = BigInt(MAX_FEE_RAW);
-
-export const feeFloorFor = (op: string | undefined): number => (op && FEE_FLOORS[op]) || 0;
-
-const quoteDigits = (v: unknown): bigint | null => {
-  const text =
-    typeof v === 'string' ? v : typeof v === 'number' && Number.isSafeInteger(v) ? String(v) : '';
-  if (!/^[1-9]\d{0,7}$/.test(text)) return null;
-  const n = BigInt(text);
-  return n <= MAX ? n : null;
-};
-
-/**
- * The node's quote checked the webcli's way: the recommended fee is the first of recommended,
- * base_fee and minimum that is whole OU from 1 to 10,000,000, never below a valid minimum. fast is
- * kept only when valid and not below the recommended fee. Anything else is no quote.
- */
-export function validFeeQuote(result: unknown): FeeQuote | null {
-  if (!result || typeof result !== 'object') return null;
-  const r = result as Record<string, unknown>;
-  const recommended =
-    quoteDigits(r.recommended) ?? quoteDigits(r.base_fee) ?? quoteDigits(r.minimum);
-  if (recommended === null) return null;
-  const minimum = quoteDigits(r.minimum);
-  if (minimum !== null && minimum > recommended) return null;
-  const fast = quoteDigits(r.fast);
-  return {
-    minimum: String(minimum ?? recommended),
-    recommended: String(recommended),
-    ...(fast !== null && fast >= recommended ? { fast: String(fast) } : {}),
-  };
-}
-
-/**
- * The quote for `op` with its floor applied, or null when the node gave no valid quote. A
- * key_switch needs a valid recommended fee itself, as the webcli's pvac_key_switch_fee does.
- */
-export function parseFeeQuote(result: unknown, op?: string): FeeQuote | null {
-  const q = validFeeQuote(result);
-  if (!q) return null;
-  if (
-    op === 'key_switch' &&
-    quoteDigits((result as Record<string, unknown>).recommended) === null
-  ) {
-    return null;
-  }
-  const floor = BigInt(feeFloorFor(op));
-  const lift = (v: string) => String(BigInt(v) < floor ? floor : BigInt(v));
-  return {
-    minimum: lift(q.minimum),
-    recommended: lift(q.recommended),
-    ...(q.fast ? { fast: lift(q.fast) } : {}),
-  };
-}
 
 export function createFeeQuotes(deps: FeeQuotesDeps) {
   const now = deps.now ?? Date.now;

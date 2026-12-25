@@ -20,7 +20,7 @@ import type {
   PendingTransaction,
 } from 'src/types/transaction';
 import { txTimestamp } from 'src/utils/txTimestamp';
-import { FeeUnavailableError } from 'src/utils/octra/dappTx';
+import { FeeUnavailableError } from 'src/utils/octra/feePolicy';
 import { isOctAddress } from 'src/utils/octra/address';
 import { toUnits } from 'src/utils/amount';
 import { registerSessionCache } from 'src/utils/sessionCaches';

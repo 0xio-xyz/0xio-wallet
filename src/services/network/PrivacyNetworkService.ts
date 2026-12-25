@@ -29,8 +29,12 @@ import type { ClaimErrorCode, ClaimRefusal } from '../privacy/claimLedger';
 import type { SignedTransaction } from 'src/types/transaction';
 import { txTimestamp } from 'src/utils/txTimestamp';
 import { localTxHash, plainDigits } from 'src/utils/octra/txHash';
-import { FEE_CHANGED, FeeUnavailableError } from 'src/utils/octra/dappTx';
-import { MAX_FEE_RAW, feeFloorFor } from './feeQuotes';
+import {
+  FEE_CHANGED,
+  FeeUnavailableError,
+  MAX_FEE_RAW,
+  feeFloorFor,
+} from 'src/utils/octra/feePolicy';
 import { isSubmitVerdict } from './txOutcome';
 import { rpcFetch, type RpcLane } from './rpcExchange';
 import {

@@ -7,10 +7,11 @@ import { Sheet, PrimaryButton } from 'src/shared/ui/primitives';
 import useMountEffect from 'src/hooks/ui/useMountEffect';
 import { useReviewScope } from 'src/hooks/transactions/useReviewScope';
 import FeeSheet from 'src/features/transactions/components/FeeSheet';
-import { feePresets, resolveSendOu } from 'src/features/transactions/sendStage';
+import { feePresets } from 'src/features/transactions/sendStage';
+import { usePersistedOU } from 'src/hooks/transactions/usePersistedOU';
 import FeeValue from 'src/shared/ui/FeeValue';
 import { useLiveFee } from 'src/hooks/wallet/useLiveFee';
-import { FEE_UNAVAILABLE, reviewedFeeError } from 'src/utils/octra/dappTx';
+import { FEE_UNAVAILABLE, reviewedFeeError } from 'src/utils/octra/feePolicy';
 import RecipientField from 'src/features/transactions/components/RecipientField';
 import { MICRO_OCT } from 'src/features/wallet/nft/xpectrum/config';
 import { groupThousands } from 'src/features/wallet/nft/nftData';
@@ -74,7 +75,6 @@ export function NftFlowSheet(props: Props) {
   const [micro, setMicro] = useState<number | null>(null);
   const [viaApprove, setViaApprove] = useState(false);
   const [to, setTo] = useState('');
-  const [customOu, setCustomOu] = useState('');
   const [showOu, setShowOu] = useState(false);
   const callFee = useLiveFee(
     'call',
@@ -82,7 +82,8 @@ export function NftFlowSheet(props: Props) {
     step === 'approve' || step === 'review' || step === 'cancel' || step === 'sendReview'
   );
   const liveOu = callFee.quote?.recommended ?? null;
-  const ou = resolveSendOu(customOu, liveOu);
+  const pickedFee = usePersistedOU(`${networkId}:call`, callFee.quote);
+  const ou = pickedFee.ou;
 
   const signs = (s: Step) =>
     s === 'approve' || s === 'review' || s === 'cancel' || s === 'sendReview';
@@ -169,7 +170,7 @@ export function NftFlowSheet(props: Props) {
     setError('');
     let out: RunOutcome;
     try {
-      const signOu = step === 'sendReview' ? ou : liveOu;
+      const signOu = step === 'sendReview' ? ou : (pickedFee.ou ?? liveOu);
       if (!signOu) throw new Error(FEE_UNAVAILABLE);
       const scope = await reviewed;
       const feeError = reviewedFeeError(
@@ -679,7 +680,7 @@ export function NftFlowSheet(props: Props) {
           onClick={() =>
             callFee.state === 'failed'
               ? callFee.retry()
-              : callFee.quote
+              : callFee.quote || pickedFee.custom
                 ? setShowOu(true)
                 : undefined
           }
@@ -701,8 +702,8 @@ export function NftFlowSheet(props: Props) {
           >
             {ou ? (
               <>
-                {ou === customOu ? amount(ouToOct(ou)) : feeAmount(ouToOct(ou))}
-                {callFee.quote && <ChevronDown size={12} />}
+                {pickedFee.custom ? amount(ouToOct(ou)) : feeAmount(ouToOct(ou))}
+                {(callFee.quote || pickedFee.custom) && <ChevronDown size={12} />}
               </>
             ) : (
               <FeeValue state={callFee.state} retry />
@@ -769,7 +770,7 @@ export function NftFlowSheet(props: Props) {
           defaultOu={liveOu ?? undefined}
           minOu={callFee.quote?.minimum}
           octUsdPrice={octUsd}
-          onSave={setCustomOu}
+          onSave={(ou, mode) => pickedFee.setOU(ou, mode)}
           onClose={() => setShowOu(false)}
         />
       )}

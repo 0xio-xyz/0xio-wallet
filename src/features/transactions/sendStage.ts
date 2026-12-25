@@ -102,10 +102,7 @@ export const bulkPollStage = (
   return { stage: sent >= total && total > 0 ? 'done' : 'failed', sent };
 };
 
-export type FeeOpType = 'transfer' | 'call' | 'stealth';
-
-export const feeOpType = (isPrivate: boolean, isToken: boolean): FeeOpType =>
-  isPrivate ? 'stealth' : isToken ? 'call' : 'transfer';
+export { feeOpType, type FeeOpType } from 'src/utils/octra/feePolicy';
 
 const positiveOu = (ou: string | null | undefined): ou is string =>
   !!ou && /^\d+$/.test(ou) && BigInt(ou) > 0n;

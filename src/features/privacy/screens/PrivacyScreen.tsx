@@ -34,6 +34,7 @@ import PrivacyReview from 'src/features/privacy/components/PrivacyReview';
 import { Mascot } from 'src/shared/ui/Mascot';
 import FeeSheet from 'src/features/transactions/components/FeeSheet';
 import { maxSendable, trimAmount } from 'src/features/transactions/sendStage';
+import { usePersistedOU } from 'src/hooks/transactions/usePersistedOU';
 import FeeValue from 'src/shared/ui/FeeValue';
 import { TextTab, RuledList, ListRow, FieldLabel, PrimaryButton } from 'src/shared/ui/primitives';
 import { BIG_BUTTON } from 'src/features/wallet/add/StepParts';
@@ -148,7 +149,6 @@ const PrivacyScreen = () => {
   const [showReview, setShowReview] = useState(false);
   const [showClaimReview, setShowClaimReview] = useState(false);
   const [claimPick, setClaimPick] = useState<PrivateOutput | null>(null);
-  const [customOU, setCustomOU] = useState<string | null>(null);
 
   const [proofStep, setProofStep] = useState(-1);
   const [compactState, setCompactState] = useState<PrivateReadiness | 'checking' | 'unreadable'>(
@@ -169,7 +169,6 @@ const PrivacyScreen = () => {
     setShowClaimReview(false);
     setClaimPick(null);
     setShowRegister(false);
-    setCustomOU(null);
   }
 
   const migrate = useMigrateBalance({
@@ -213,7 +212,13 @@ const PrivacyScreen = () => {
   // Live per-op quotes. A failed read leaves the op without a fee: it is blocked, never guessed.
   const privacyFees = usePrivacyFees(networkId, showReview && mode !== MODE.CLAIM ? mode : null);
   const liveFee = (op: Mode) => privacyFees.fees?.[op] ?? null;
-  const feeFor = (op: Mode): string | null => customOU ?? liveFee(op)?.recommended ?? null;
+  const encryptFee = usePersistedOU(`${networkId}:encrypt`, liveFee(MODE.ENCRYPT));
+  const decryptFee = usePersistedOU(`${networkId}:decrypt`, liveFee(MODE.DECRYPT));
+  const claimFee = usePersistedOU(`${networkId}:claim`, liveFee(MODE.CLAIM));
+  const pickedFor = (op: Mode) =>
+    op === MODE.ENCRYPT ? encryptFee : op === MODE.DECRYPT ? decryptFee : claimFee;
+  const pickedFee = pickedFor(mode);
+  const feeFor = (op: Mode = mode): string | null => pickedFor(op).ou;
   const feeLoading = privacyFees.fees === null;
   const feeUnreadText = t('privacy.feeUnread', {
     defaultValue: 'Network fee unavailable. Try again.',
@@ -572,7 +577,7 @@ const PrivacyScreen = () => {
     await passwordManager.suppressAutoLock();
     try {
       const feeRaw = feeFor(MODE.ENCRYPT);
-      if (!feeRaw || (customOU == null && !(await privacyFees.fresh(MODE.ENCRYPT)))) {
+      if (!feeRaw || (!pickedFor(MODE.ENCRYPT).custom && !(await privacyFees.fresh(MODE.ENCRYPT)))) {
         throw new PlainError(feeUnreadText);
       }
       const feeNum = Number(feeRaw);
@@ -800,7 +805,7 @@ const PrivacyScreen = () => {
         return;
       }
       const feeRaw = feeFor(MODE.DECRYPT);
-      if (!feeRaw || (customOU == null && !(await privacyFees.fresh(MODE.DECRYPT)))) {
+      if (!feeRaw || (!pickedFor(MODE.DECRYPT).custom && !(await privacyFees.fresh(MODE.DECRYPT)))) {
         throw new PlainError(feeUnreadText);
       }
       const feeNum = Number(feeRaw);
@@ -1327,7 +1332,7 @@ const PrivacyScreen = () => {
             onClick={() => {
               if (busy) return;
               if (feeUnread) privacyFees.retry();
-              else if (liveFee(mode)) setShowOUSheet(true);
+              else if (liveFee(mode) || pickedFee.custom) setShowOUSheet(true);
             }}
             disabled={busy || feeLoading}
             className="group! flex! items-center! justify-between! w-full!"
@@ -1353,7 +1358,7 @@ const PrivacyScreen = () => {
             >
               {opFeeRaw ? (
                 <>
-                  {customOU != null ? (
+                  {pickedFee.custom ? (
                     `${ouToOct(opFeeRaw)} OCT`
                   ) : (
                     <FeeValue
@@ -1675,7 +1680,7 @@ const PrivacyScreen = () => {
         presets={feePresets}
         defaultOu={liveFee(mode)?.recommended}
         minOu={liveFee(mode)?.minimum}
-        onSave={setCustomOU}
+        onSave={(ou, mode) => pickedFee.setOU(ou, mode)}
         onClose={() => setShowOUSheet(false)}
       />
     </div>

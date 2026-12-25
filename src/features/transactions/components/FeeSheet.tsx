@@ -16,7 +16,7 @@ export interface FeeSheetProps {
   defaultOu?: string;
   minOu?: string;
   octUsdPrice?: number | null;
-  onSave: (ou: string) => void;
+  onSave: (ou: string, mode: 'slow' | 'normal' | 'fast' | 'custom') => void;
   onClose: () => void;
 }
 
@@ -36,25 +36,40 @@ export default function FeeSheet({
   const { panelProps, closing, requestClose } = useSheetDrag(onClose, open);
   const defaultResolved = defaultOu ?? presets[1]?.ou ?? presets[0]?.ou ?? '';
 
-  const [tempOu, setTempOu] = useState<string>(value);
+  const [tempOu, setTempOu] = useState<string>(value || defaultResolved);
+  const [pickedPreset, setPickedPreset] = useState<string>(() =>
+    value && presets.some((p) => p.ou === value) ? value : ''
+  );
   const [customInput, setCustomInput] = useState<string>(() =>
-    presets.some((p) => p.ou === value) ? '' : value
+    value && !presets.some((p) => p.ou === value) ? value : ''
+  );
+  const [mode, setMode] = useState<'preset' | 'custom'>(() =>
+    value && !presets.some((p) => p.ou === value) ? 'custom' : 'preset'
   );
   const minCustom = Math.max(100, Number(minOu) || 0);
   const customOuNum = Number(customInput);
   const customInvalid =
-    customInput !== '' &&
-    !(Number.isInteger(customOuNum) && customOuNum >= minCustom && customOuNum <= 10_000_000);
+    mode === 'custom' &&
+    (customInput === '' ||
+      !(Number.isInteger(customOuNum) && customOuNum >= minCustom && customOuNum <= 10_000_000));
 
   const prevOpen = useRef<boolean>(open);
   if (open && !prevOpen.current) {
-    setTempOu(value);
-    setCustomInput(presets.some((p) => p.ou === value) ? '' : value);
+    setTempOu(value || defaultResolved);
+    const preset = !value || presets.some((p) => p.ou === value);
+    setCustomInput(preset ? '' : value);
+    setPickedPreset(preset && value ? value : '');
+    setMode(preset ? 'preset' : 'custom');
   }
   prevOpen.current = open;
 
   if (!open) return null;
 
+  const saveMode = (): 'slow' | 'normal' | 'fast' | 'custom' => {
+    if (mode === 'custom') return 'custom';
+    const label = presets.find((p) => p.ou === pickedPreset)?.label.toLowerCase();
+    return label === 'slow' || label === 'fast' ? label : 'normal';
+  };
   const octEstimate = ouToOct(tempOu || defaultResolved);
   const usd = octUsdPrice
     ? ` ($${(octEstimate * octUsdPrice).toLocaleString(undefined, { maximumFractionDigits: 4 })})`
@@ -100,13 +115,15 @@ export default function FeeSheet({
           style={{ gap: '1px', background: 'var(--line)' }}
         >
           {presets.map((p) => {
-            const selected = tempOu === p.ou && !customInput;
+            const selected = mode === 'preset' && pickedPreset === p.ou;
             return (
               <button
                 key={p.label}
                 onClick={() => {
                   setTempOu(p.ou);
                   setCustomInput('');
+                  setPickedPreset(p.ou);
+                  setMode('preset');
                 }}
                 className={`flex! flex-col! items-center! justify-center! transition-colors! ${
                   selected ? 'bg-(--bg-2)!' : 'bg-(--bg-1)! hover:bg-(--bg-2)!'
@@ -152,12 +169,14 @@ export default function FeeSheet({
               const digits = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
               setCustomInput(digits);
               setTempOu(digits || defaultResolved);
+              setPickedPreset('');
+              setMode(digits ? 'custom' : 'preset');
             }}
             placeholder={t('send.customFee')}
             aria-invalid={customInvalid}
             onKeyDown={(e) => {
               if (e.key !== 'Enter' || customInvalid) return;
-              onSave(tempOu || defaultResolved);
+              onSave(mode === 'custom' ? tempOu : tempOu || defaultResolved, saveMode());
               requestClose();
             }}
             style={{
@@ -192,6 +211,8 @@ export default function FeeSheet({
               onClick={() => {
                 setTempOu(defaultResolved);
                 setCustomInput('');
+                setPickedPreset('');
+                setMode('preset');
               }}
               style={{
                 background: 'none',
@@ -212,7 +233,7 @@ export default function FeeSheet({
           disabled={customInvalid}
           onClick={() => {
             if (customInvalid) return;
-            onSave(tempOu || defaultResolved);
+            onSave(mode === 'custom' ? tempOu : tempOu || defaultResolved, saveMode());
             requestClose();
           }}
           className="w-full! flex! items-center! justify-center!"

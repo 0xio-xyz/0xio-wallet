@@ -56,62 +56,18 @@ export function parseJsonExact(text: string): unknown {
   return JSON.parse(out);
 }
 
-export const MIN_OU = 1n;
-export const MAX_OU = 10_000_000n;
-
-export const FEE_UNAVAILABLE = 'Network fee unavailable. Try again.';
-export const FEE_CHANGED = 'The network fee changed. Review again.';
-
-export class FeeUnavailableError extends Error {
-  constructor() {
-    super(FEE_UNAVAILABLE);
-    this.name = 'FeeUnavailableError';
-  }
-}
-
-export interface FeeQuote {
-  minimum: string;
-  recommended: string;
-}
-
-export function parseOu(value: unknown): bigint | null {
-  if (value == null || value === '') return null;
-  const ou = parseBaseUnits(value);
-  if (ou == null || ou < MIN_OU || ou > MAX_OU) return null;
-  return ou;
-}
-
-const quoteOu = (value: string): bigint | null => {
-  const ou = parseBaseUnits(value);
-  return ou != null && ou > 0n ? ou : null;
-};
-
-/** The lowest fee the node takes now. A missing minimum makes the recommendation the floor. */
-export function feeFloor(quote: FeeQuote): bigint | null {
-  const rec = quoteOu(quote.recommended);
-  if (rec == null) return null;
-  const min = quoteOu(quote.minimum);
-  return min != null && min < rec ? min : rec;
-}
-
-/**
- * The fee a site request is reviewed and signed at: the site's own fee when it is valid and the
- * node takes it, else the node's recommendation. null when the quote holds no fee.
- */
-export function siteFeeOu(requested: unknown, quote: FeeQuote | null): bigint | null {
-  if (!quote) return null;
-  const floor = feeFloor(quote);
-  const rec = quoteOu(quote.recommended);
-  if (floor == null || rec == null) return null;
-  const own = parseOu(requested);
-  return own != null && own >= floor ? own : rec;
-}
-
-export function reviewedFeeError(reviewedOu: bigint, live: FeeQuote | null): string | null {
-  const floor = live ? feeFloor(live) : null;
-  if (floor == null) return FEE_UNAVAILABLE;
-  return reviewedOu >= floor ? null : FEE_CHANGED;
-}
+export {
+  MIN_OU,
+  MAX_OU,
+  FEE_UNAVAILABLE,
+  FEE_CHANGED,
+  FeeUnavailableError,
+  parseOu,
+  feeFloor,
+  siteFeeOu,
+  reviewedFeeError,
+  type FeeQuote,
+} from './feePolicy';
 
 /** A private transfer: amount_raw in micro-OCT, or a decimal OCT amount. */
 export function parsePrivateAmount(params: {

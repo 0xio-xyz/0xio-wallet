@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Network fee reads use the node's `standard` op for public sends and site transfers, so mainnet quotes a fee instead of answering unavailable.
+- A custom network fee is kept per network and op, survives reopening the wallet, and stays selected instead of falling back to the fetched fee.
+- A custom fee can be reopened and changed while the live quote is unavailable.
+
+### Changed
+
+- Fee policy lives in one module: op names, floors, limits, quote parsing, site fee choice and the reviewed fee check.
+
 ## v3.0.7 - 2026-12-19
 
 ### Added
