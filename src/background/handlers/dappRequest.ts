@@ -40,11 +40,7 @@ import {
 } from '../services/signingKey';
 import { takeSiteBudget } from '../services/siteBudget';
 import { activeNetworkHasPrivacy } from '../services/networkPrivacy';
-import {
-  FEE_UNAVAILABLE,
-  reviewedFeeError,
-  siteFeeOu,
-} from '../../utils/octra/feePolicy';
+import { FEE_UNAVAILABLE, reviewedFeeError, siteFeeOu } from '../../utils/octra/feePolicy';
 import { toUnits } from '../../utils/amount';
 import {
   clearPendingKeySwitch,

@@ -1,5 +1,5 @@
 import { isOctAddress } from './address';
-import { DEPLOY_MAX_OU, deployBaseOu, parseDeployOu } from './feePolicy';
+import { DEPLOY_MAX_OU, parseDeployOu } from './feePolicy';
 
 export { DEPLOY_MAX_OU, deployBaseOu, parseDeployOu } from './feePolicy';
 

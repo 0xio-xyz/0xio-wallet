@@ -577,7 +577,10 @@ const PrivacyScreen = () => {
     await passwordManager.suppressAutoLock();
     try {
       const feeRaw = feeFor(MODE.ENCRYPT);
-      if (!feeRaw || (!pickedFor(MODE.ENCRYPT).custom && !(await privacyFees.fresh(MODE.ENCRYPT)))) {
+      if (
+        !feeRaw ||
+        (!pickedFor(MODE.ENCRYPT).custom && !(await privacyFees.fresh(MODE.ENCRYPT)))
+      ) {
         throw new PlainError(feeUnreadText);
       }
       const feeNum = Number(feeRaw);
@@ -805,7 +808,10 @@ const PrivacyScreen = () => {
         return;
       }
       const feeRaw = feeFor(MODE.DECRYPT);
-      if (!feeRaw || (!pickedFor(MODE.DECRYPT).custom && !(await privacyFees.fresh(MODE.DECRYPT)))) {
+      if (
+        !feeRaw ||
+        (!pickedFor(MODE.DECRYPT).custom && !(await privacyFees.fresh(MODE.DECRYPT)))
+      ) {
         throw new PlainError(feeUnreadText);
       }
       const feeNum = Number(feeRaw);

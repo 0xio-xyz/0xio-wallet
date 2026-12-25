@@ -8,9 +8,12 @@ beforeEach(() => localStorage.clear());
 
 describe('a fee choice kept per key', () => {
   it('tracks the live quote for a preset and freezes a typed custom value', () => {
-    const { result, rerender } = renderHook(({ fees }) => usePersistedOU('mainnet:standard', fees), {
-      initialProps: { fees: quote },
-    });
+    const { result, rerender } = renderHook(
+      ({ fees }) => usePersistedOU('mainnet:standard', fees),
+      {
+        initialProps: { fees: quote },
+      }
+    );
     expect(result.current.ou).toBe('3000');
     expect(result.current.custom).toBe(false);
 
