@@ -9,6 +9,7 @@ export type TransactionOpType =
   | 'stealth'
   | 'key_switch'
   | 'call'
+  | 'circle_call'
   | 'deploy';
 
 export type TransactionStatus = 'processing' | 'failed' | 'success' | 'retrying' | 'pending';

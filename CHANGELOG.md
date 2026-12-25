@@ -2,6 +2,11 @@
 
 ## v3.0.8 - 2026-12-26
 
+### Added
+
+- Site writes accept `op_type: circle_call` on send, sign, call and sequence requests, quoted at the `circle_call` fee op, reviewed like a contract call and signed in the circle family.
+- History and transaction detail show a circle call as a contract call.
+
 ### Fixed
 
 - Network fee reads use the node's `standard` op for public sends and site transfers, so mainnet quotes a fee instead of answering unavailable.

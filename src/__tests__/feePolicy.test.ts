@@ -9,6 +9,7 @@ import {
   parseOu,
   reviewedFeeError,
   siteFeeOu,
+  siteTxFeeOp,
   validFeeQuote,
 } from 'src/utils/octra/feePolicy';
 
@@ -19,6 +20,13 @@ describe('one fee policy', () => {
     expect(feeOpType(false, false)).toBe('standard');
     expect(feeOpType(false, true)).toBe('call');
     expect(feeOpType(true, false)).toBe('stealth');
+  });
+
+  it('quotes a site write at its own op', () => {
+    expect(siteTxFeeOp('circle_call')).toBe('circle_call');
+    expect(siteTxFeeOp('call')).toBe('call');
+    expect(siteTxFeeOp('standard')).toBe('standard');
+    expect(siteTxFeeOp(undefined)).toBe('standard');
   });
 
   it('keeps the webcli floors and the fee limit', () => {

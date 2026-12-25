@@ -70,7 +70,7 @@ export function classifyTx(
   const to = (tx.to || '').toLowerCase();
   const isStealth = to === 'stealth';
   const notParty = !isStealth && !!from && !!to && from !== me && to !== me;
-  const ownCall = tx.opType === 'call' && from === me && to !== me;
+  const ownCall = (tx.opType === 'call' || tx.opType === 'circle_call') && from === me && to !== me;
   const isIncoming = !isStealth && ((to === me && from !== me) || notParty);
   return { isStealth, notParty, ownCall, isIncoming };
 }

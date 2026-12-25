@@ -220,5 +220,6 @@ Every node call goes through `src/services/network/rpcExchange.ts`. Reads retry 
 | `stealth` | Private to stealth output | Send an encrypted amount to a hidden recipient |
 | `claim` | Stealth output to private | Claim a stealth output into the encrypted balance |
 | `call` | Public to contract | State-changing contract call |
+| `circle_call` | Public to circle | State-changing call on a wasm circle, signed in the circle family |
 | `deploy` | Public to network | Deploy raw bytecode on historical networks |
 | `key_switch` | Account | Register or refresh the account's PVAC key |

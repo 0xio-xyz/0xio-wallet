@@ -21,7 +21,16 @@ import { rpcFetch, RpcUnsentError } from 'src/services/network/rpcExchange';
 export interface QueuedTransaction {
   id: string;
   txId?: string;
-  opType?: 'encrypt' | 'decrypt' | 'transfer' | 'claim' | 'stealth' | 'key_switch';
+  opType?:
+    | 'encrypt'
+    | 'decrypt'
+    | 'transfer'
+    | 'claim'
+    | 'stealth'
+    | 'key_switch'
+    | 'call'
+    | 'circle_call'
+    | 'deploy';
   type?: string;
   address?: string;
   from?: string;

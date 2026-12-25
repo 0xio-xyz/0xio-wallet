@@ -62,6 +62,7 @@ const typeLabel = (opType: string | undefined, isReceived: boolean, t: TFunction
     case 'key_switch':
       return t('history.keySwitch');
     case 'call':
+    case 'circle_call':
       return t('history.contractCall');
     case 'deploy':
       return t('history.contractDeploy');

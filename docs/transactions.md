@@ -47,6 +47,8 @@ In **Preferences → Custom networks**, enter the operator's chain ID and signin
 
 A site's transaction is reviewed in a window the worker opens and signed by the worker with the wallet the site is connected to (`captureSiteTxScope`). Site writes read the fee live before the review and again before signing (`src/background/services/siteFee.ts`).
 
+A site can ask for `op_type: 'circle_call'` on `send_transaction`, `sign_transaction`, `call_contract` and each step of `send_contract_transaction_sequence`. The call is quoted at the `circle_call` fee op, reviewed like a contract call, and signed with `op_type: 'circle_call'` in the circle signing family.
+
 ## EVM
 
 EVM sends use EIP-1559 type 2 transactions. The private key is derived from the recovery phrase for a single signature, checked against the stored address and wiped. The review is bound to the wallet, address, chain and RPC, and the nonce is read again before signing. Details are in the EVM section of [ARCHITECTURE.md](ARCHITECTURE.md).

@@ -29,7 +29,8 @@ const TxDetailSheet = ({ tx, onClose }: TxDetailSheetProps) => {
   const listed = useMemo(() => (tx ? [tx] : NO_TXS), [tx]);
   const methods = useContractMethods(listed, txNetwork);
   const detail = useOctraCallDetail(tx && !tx.token_transfer ? tx : null, txNetwork);
-  const isCall = !!tx && tx.opType === 'call' && !!tx.to && !tx.token_transfer;
+  const isCall =
+    !!tx && (tx.opType === 'call' || tx.opType === 'circle_call') && !!tx.to && !tx.token_transfer;
   const method = tx?.hash ? methods[methodKey(txNetwork, tx.hash)] : undefined;
   const specs = isCall ? knownCallArgs(knownOctraContract(txNetwork, tx?.to)?.calls, method) : null;
   const abi = useOctraAbiNames(

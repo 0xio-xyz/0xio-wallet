@@ -76,6 +76,22 @@ describe('the site review shows what is signed', () => {
     );
   });
 
+  it('shows a circle call the way a call is shown', async () => {
+    const tx = normalizeSiteTx({
+      to: C,
+      op_type: 'circle_call',
+      encrypted_data: 'trade',
+      message: '[12345678901234567890]',
+    });
+    await show({ methods: 'send_transaction', params: { ...normalized(tx), ou: '3500' } });
+    expect(await screen.findByText(C)).toBeTruthy();
+    expect(screen.getByText('Trade')).toBeTruthy();
+    expect(screen.getByText('12,345,678,901,234,567,890')).toBeTruthy();
+    expect((screen.getByText('common.confirm') as HTMLElement).closest('button')!.disabled).toBe(
+      false
+    );
+  });
+
   it('reads no alias the signer ignores', async () => {
     await show({
       methods: 'send_transaction',

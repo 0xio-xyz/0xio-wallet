@@ -483,13 +483,15 @@ class OctraProviderError extends Error {
       to,
       amount,
       memo,
+      op_type,
     }: {
       to: string;
       amount: number;
       memo?: string;
+      op_type?: string;
     }): Promise<unknown> {
       if (!api.isConnected) throw new Error('Wallet not connected');
-      return await _sendMessage('sendTransaction', { to, amount, memo });
+      return await _sendMessage('sendTransaction', { to, amount, memo, op_type });
     },
 
     async callContract({
@@ -498,12 +500,14 @@ class OctraProviderError extends Error {
       params,
       amount,
       ou,
+      op_type,
     }: {
       contract: string;
       method: string;
       params: unknown;
       amount?: string | number;
       ou?: string | number;
+      op_type?: string;
     }): Promise<unknown> {
       if (!api.isConnected) throw new Error('Wallet not connected');
       const payload: Record<string, unknown> = {
@@ -513,6 +517,7 @@ class OctraProviderError extends Error {
         amount: amount != null ? String(amount) : '0',
       };
       if (ou != null) payload.ou = String(ou);
+      if (op_type != null) payload.op_type = op_type;
       return await _sendMessage('call_contract', payload);
     },
 

@@ -40,7 +40,14 @@ import {
 } from '../services/signingKey';
 import { takeSiteBudget } from '../services/siteBudget';
 import { activeNetworkHasPrivacy } from '../services/networkPrivacy';
-import { FEE_UNAVAILABLE, reviewedFeeError, siteFeeOu } from '../../utils/octra/feePolicy';
+import {
+  FEE_UNAVAILABLE,
+  reviewedFeeError,
+  siteFeeOu,
+  siteTxFeeOp,
+  type FeeQuote,
+  type SiteFeeOp,
+} from '../../utils/octra/feePolicy';
 import { toUnits } from '../../utils/amount';
 import {
   clearPendingKeySwitch,
@@ -1139,7 +1146,7 @@ export async function handleDAppRequest(
           sendResponse({ success: false, error: { code: 'INVALID_PARAMS', message: txReq.error } });
           return;
         }
-        const txFeeOp = txReq.tx.op_type === 'call' ? 'call' : 'standard';
+        const txFeeOp = siteTxFeeOp(txReq.tx.op_type);
         const txFee = await siteFee(txFeeOp, _txRequest.ou, txSigner.scope);
         if (txFee.ok === false) {
           sendResponse({ success: false, error: txFee.error });
@@ -1215,7 +1222,8 @@ export async function handleDAppRequest(
 
           const txParams = txReq.tx;
           const txTo = txParams.to;
-          const isContractSendTx = txParams.op_type === 'call';
+          const isContractSendTx =
+            txParams.op_type === 'call' || txParams.op_type === 'circle_call';
           const amountUnits = BigInt(txParams.amount);
           const txOu = txFee.ou;
           const amountMicroOCT = txParams.amount;
@@ -1240,6 +1248,7 @@ export async function handleDAppRequest(
               amount: amountMicroOCT,
               nonce: nonceInt,
               ou: txOu.toString(),
+              opType: txParams.op_type === 'circle_call' ? 'circle_call' : 'call',
               privateKey: unlockedWallet.privateKey,
               publicKey: unlockedWallet.publicKey,
             });
@@ -1265,7 +1274,11 @@ export async function handleDAppRequest(
             id: txUuid,
             txId: txUuid, // Must match so add() reuses same ID for pending_tx storage
             type: 'broadcast_only',
-            opType: 'transfer' as const,
+            opType: isContractSendTx
+              ? txParams.op_type === 'circle_call'
+                ? ('circle_call' as const)
+                : ('call' as const)
+              : ('transfer' as const),
             signedTransaction: signedTx as unknown as Record<string, unknown>,
 
             from: signedTx.from,
@@ -1453,8 +1466,9 @@ export async function handleDAppRequest(
           return;
         }
         const ccParams = ccReq.tx;
+        const ccFeeOp = siteTxFeeOp(ccParams.op_type);
 
-        const ccFee = await siteFee('call', ccRequest.ou, ccSigner.scope);
+        const ccFee = await siteFee(ccFeeOp, ccRequest.ou, ccSigner.scope);
         if (ccFee.ok === false) {
           sendResponse({ success: false, error: ccFee.error });
           return;
@@ -1539,7 +1553,7 @@ export async function handleDAppRequest(
           }
 
           const ccOu = ccFee.ou;
-          const ccFeeRefusal = await reviewedFeeRefusal('call', ccOu, ccScope);
+          const ccFeeRefusal = await reviewedFeeRefusal(ccFeeOp, ccOu, ccScope);
           if (ccFeeRefusal) {
             sendResponse({ success: false, error: ccFeeRefusal });
             return;
@@ -1556,6 +1570,7 @@ export async function handleDAppRequest(
             amount: ccParams.amount,
             nonce: nonceInt,
             ou: ccOu.toString(),
+            opType: ccParams.op_type === 'circle_call' ? 'circle_call' : 'call',
             privateKey: unlockedCcWallet.privateKey,
             publicKey: unlockedCcWallet.publicKey,
           });
@@ -1567,7 +1582,8 @@ export async function handleDAppRequest(
             id: ccTxUuid,
             txId: ccTxUuid,
             type: 'broadcast_only',
-            opType: 'transfer' as const,
+            opType:
+              ccParams.op_type === 'circle_call' ? ('circle_call' as const) : ('call' as const),
             signedTransaction: signedTx as unknown as Record<string, unknown>,
             from: signedTx.from,
             to: (signedTx as any).to_ || (signedTx as any).to,
@@ -2483,8 +2499,19 @@ export async function handleDAppRequest(
           seqCalls.push(step.tx);
         }
 
-        const seqQuote = await networkService.getRecommendedFeeStrict('call', seqSigner.scope);
-        const seqOus = seqTxns.map((t: any) => siteFeeOu(t?.ou, seqQuote));
+        const seqFeeOps = seqCalls.map((t) => siteTxFeeOp(t.op_type));
+        const seqOps = [...new Set(seqFeeOps)];
+        const seqQuotes = new Map<SiteFeeOp, FeeQuote | null>(
+          await Promise.all(
+            seqOps.map(
+              async (op) =>
+                [op, await networkService.getRecommendedFeeStrict(op, seqSigner.scope)] as const
+            )
+          )
+        );
+        const seqOus = seqTxns.map((t: any, i: number) =>
+          siteFeeOu(t?.ou, seqQuotes.get(seqFeeOps[i]) ?? null)
+        );
         if (seqOus.some((ou) => ou == null)) {
           sendResponse({ success: false, error: FEE_UNAVAILABLE_REFUSAL });
           return;
@@ -2549,11 +2576,17 @@ export async function handleDAppRequest(
             return;
           }
 
-          const seqLowest = seqOus.reduce((a, b) => (b! < a! ? b : a))!;
-          const seqFeeRefusal = await reviewedFeeRefusal('call', seqLowest, seqScope);
-          if (seqFeeRefusal) {
-            sendResponse({ success: false, error: seqFeeRefusal });
-            return;
+          for (const op of new Set(seqFeeOps)) {
+            const lowest = seqOus.reduce(
+              (a, b, i) => (seqFeeOps[i] === op && (a == null || b! < a) ? b! : a),
+              null as bigint | null
+            );
+            if (lowest == null) continue;
+            const seqFeeRefusal = await reviewedFeeRefusal(op, lowest, seqScope);
+            if (seqFeeRefusal) {
+              sendResponse({ success: false, error: seqFeeRefusal });
+              return;
+            }
           }
           // Nonces count up locally: earlier steps are not on chain yet, so a per-step
           // getNextNonce would collide.
@@ -2575,6 +2608,7 @@ export async function handleDAppRequest(
                 amount: t.amount,
                 nonce: baseNonce + i,
                 ou: tOu.toString(),
+                opType: t.op_type === 'circle_call' ? 'circle_call' : 'call',
                 privateKey: seqUnlocked.privateKey,
                 publicKey: seqUnlocked.publicKey,
               });
@@ -3071,7 +3105,7 @@ export async function handleDAppRequest(
           return;
         }
         const stParams = stReq.tx;
-        const stFeeOp = stParams.op_type === 'call' ? 'call' : 'standard';
+        const stFeeOp = siteTxFeeOp(stParams.op_type);
         const stFee = await siteFee(stFeeOp, stParamsEarly.ou, stSigner.scope);
         if (stFee.ok === false) {
           sendResponse({ success: false, error: stFee.error });
@@ -3133,7 +3167,7 @@ export async function handleDAppRequest(
           const stNonce = await networkService.getNextNonce(stUnlocked.address, stScope);
 
           let signedTx: any;
-          if (stParams.op_type === 'call') {
+          if (stParams.op_type === 'call' || stParams.op_type === 'circle_call') {
             signedTx = await networkService.buildContractCallTransaction({
               scope: stScope,
               from: stUnlocked.address,
@@ -3144,6 +3178,7 @@ export async function handleDAppRequest(
               amount: stUnits.toString(),
               nonce: stNonce,
               ou: stOu.toString(),
+              opType: stParams.op_type === 'circle_call' ? 'circle_call' : 'call',
               privateKey: stUnlocked.privateKey,
               publicKey: stUnlocked.publicKey,
             });
@@ -3199,7 +3234,14 @@ export async function handleDAppRequest(
             id: boUuid,
             txId: boUuid,
             type: 'broadcast_only',
-            opType: 'transfer' as const,
+            opType:
+              boSignedTx.op_type === 'circle_call'
+                ? ('circle_call' as const)
+                : boSignedTx.op_type === 'call'
+                  ? ('call' as const)
+                  : boSignedTx.op_type === 'deploy'
+                    ? ('deploy' as const)
+                    : ('transfer' as const),
             signedTransaction: boSignedTx,
             from: boSignedTx.from,
             to: boSignedTx.to_ || boSignedTx.to,

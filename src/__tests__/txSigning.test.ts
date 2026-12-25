@@ -115,6 +115,31 @@ describe('tx signing text', () => {
     expect(tx.signature).toBe(CALL_SIGNATURE);
   });
 
+  it('signs a circle call in the circle family with op_type circle_call', async () => {
+    clock.now = 1762300123.456;
+    const tx = await networkService.buildContractCallTransaction({
+      scope,
+      from: FROM,
+      contract: TO,
+      method: 'trade',
+      callParams: null,
+      rawMessage: '[1]',
+      nonce: 9,
+      ou: '1000',
+      opType: 'circle_call',
+      privateKey: PRIVATE_KEY,
+      publicKey: PUB,
+    });
+    expect(tx.op_type).toBe('circle_call');
+    const bytes = txSigningBytes(
+      tx as never,
+      signingProfile({ chain: MAINNET_CHAIN, domain: MAINNET_CHAIN }, opening)
+    );
+    const text = new TextDecoder().decode(bytes);
+    expect(text).toContain('octra:transaction:circle');
+    expect(text).not.toContain('octra:transaction:program');
+  });
+
   it('sends no empty optional field: the node would sign and hash it', async () => {
     clock.now = 1762300000;
     const send = await networkService.buildAndSignTransaction({

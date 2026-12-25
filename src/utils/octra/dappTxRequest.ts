@@ -11,13 +11,15 @@ import {
  * A site write reduced to the fields the wallet signs. The review renders these and the signer
  * signs these, so the two can never read different aliases of one request.
  */
+export type SiteOpType = 'standard' | 'call' | 'circle_call';
+
 export interface SiteTx {
-  op_type: 'standard' | 'call';
+  op_type: SiteOpType;
   to: string;
   amount: string;
-  /** Calls: the method signed as encrypted_data. */
+  /** Calls and circle calls: the method signed as encrypted_data. */
   method?: string;
-  /** Calls: the argument text signed as the message, byte for byte. */
+  /** Calls and circle calls: the argument text signed as the message, byte for byte. */
   message?: string;
   /** Transfers: the memo signed as the message. */
   memo?: string;
@@ -81,7 +83,12 @@ function recipient(r: Record<string, unknown>): Normalized<string> {
   return { ok: true, tx: to };
 }
 
-function call(r: Record<string, unknown>, to: string, amount: bigint): Normalized<SiteTx> {
+function call(
+  r: Record<string, unknown>,
+  to: string,
+  amount: bigint,
+  opType: 'call' | 'circle_call' = 'call'
+): Normalized<SiteTx> {
   const method = agreed([r.method, r.encrypted_data]);
   if (method === null) return fail('Request has two different methods');
   if (typeof method !== 'string' || !method) return fail('A contract call needs a method');
@@ -92,7 +99,7 @@ function call(r: Record<string, unknown>, to: string, amount: bigint): Normalize
   return {
     ok: true,
     tx: {
-      op_type: 'call',
+      op_type: opType,
       to,
       amount: amount.toString(),
       method,
@@ -101,6 +108,9 @@ function call(r: Record<string, unknown>, to: string, amount: bigint): Normalize
   };
 }
 
+const callOp = (op: unknown): 'call' | 'circle_call' | null =>
+  op === 'circle_call' ? 'circle_call' : op === 'call' ? 'call' : null;
+
 export function normalizeSiteTx(raw: unknown): Normalized<SiteTx> {
   const r = firstOf(raw);
   if (!r) return fail('Missing transaction');
@@ -108,8 +118,9 @@ export function normalizeSiteTx(raw: unknown): Normalized<SiteTx> {
   if (to.ok === false) return to;
   const amount = parseBaseUnits(r.amount);
   if (amount == null) return fail('Invalid amount');
-  const isCall = r.op_type === 'call' || present(r.encrypted_data) || present(r.method);
-  if (isCall) return call(r, to.tx, amount);
+  const op = callOp(r.op_type);
+  const isCall = op !== null || present(r.encrypted_data) || present(r.method);
+  if (isCall) return call(r, to.tx, amount, op ?? 'call');
   if (amount <= 0n) return fail('Invalid amount');
   const memo = resolveTxMemo(r);
   if ('error' in memo) return fail(memo.error);
@@ -126,7 +137,7 @@ export function normalizeSiteCall(raw: unknown): Normalized<SiteTx> {
   if (to.ok === false) return to;
   const amount = parseBaseUnits(r.amount);
   if (amount == null) return fail('Invalid amount');
-  return call(r, to.tx, amount);
+  return call(r, to.tx, amount, callOp(r.op_type) ?? 'call');
 }
 
 export function normalizeSitePrivateTransfer(raw: unknown): Normalized<SitePrivateTransfer> {

@@ -1968,7 +1968,7 @@ export class NetworkService {
     }
   }
 
-  /** A signed contract call: op_type 'call', encrypted_data = method, message = JSON params. */
+  /** A signed contract call: op_type 'call' or 'circle_call', encrypted_data = method, message = JSON params. */
   async buildContractCallTransaction(
     params: TxSigner & {
       from: string;
@@ -1980,6 +1980,8 @@ export class NetworkService {
       amount?: string;
       nonce: number;
       ou: string;
+      /** 'circle_call' targets a circle; anything else signs a contract call. */
+      opType?: 'call' | 'circle_call';
     }
   ): Promise<SignedTransaction> {
     const operationalUnit = params.ou;
@@ -1993,7 +1995,7 @@ export class NetworkService {
       nonce: parseInt(String(params.nonce)),
       ou: plainDigits(operationalUnit),
       timestamp: timestamp,
-      op_type: 'call',
+      op_type: params.opType === 'circle_call' ? 'circle_call' : 'call',
       encrypted_data: params.method,
       message: params.rawMessage ?? JSON.stringify(params.callParams),
     });

@@ -147,7 +147,7 @@ export function dropExpiredFailed(
   );
 }
 
-const CALL_OPS = new Set(['call', 'deploy']);
+const CALL_OPS = new Set(['call', 'circle_call', 'deploy']);
 
 /**
  * The confirmed row a pending record most likely became when its own hash cannot speak for it

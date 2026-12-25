@@ -51,7 +51,10 @@ export function useOctraCallDetail(
   tx: TransactionHistoryItem | null,
   network: string
 ): OctraDetail & { loading: boolean } {
-  const key = tx?.opType === 'call' && tx.hash && !tx.pending ? `${network}:${tx.hash}` : null;
+  const key =
+    (tx?.opType === 'call' || tx?.opType === 'circle_call') && tx.hash && !tx.pending
+      ? `${network}:${tx.hash}`
+      : null;
   const [state, setState] = useState<{ key: string; detail: OctraDetail | null } | null>(null);
 
   // effect:audited - reads one transaction (external RPC) for the open sheet; cleanup drops a late answer

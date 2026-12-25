@@ -178,7 +178,48 @@ describe.each(['send_transaction', 'sign_transaction'])('%s', (method) => {
   });
 });
 
+describe.each(['send_transaction', 'sign_transaction'])('%s circle_call', (method) => {
+  it('reviews and signs a circle call at the circle_call fee op', async () => {
+    vi.mocked(networkService.getRecommendedFeeStrict).mockClear();
+    void request(method, {
+      contract: C,
+      op_type: 'circle_call',
+      method: 'trade',
+      message: BIG_ARGS,
+      amount: '0',
+    });
+    await vi.waitFor(() => expect(networkService.buildContractCallTransaction).toHaveBeenCalled());
+    const shown = reviewed();
+    expectCallMatches(shown, builtCall());
+    expect(shown.op_type).toBe('circle_call');
+    expect(builtCall().opType).toBe('circle_call');
+    expect(networkService.getRecommendedFeeStrict).toHaveBeenCalledWith(
+      'circle_call',
+      expect.anything()
+    );
+  });
+});
+
 describe('call_contract', () => {
+  it('signs a circle call at the circle_call fee op', async () => {
+    vi.mocked(networkService.getRecommendedFeeStrict).mockClear();
+    void request('call_contract', {
+      contract: C,
+      op_type: 'circle_call',
+      method: 'trade',
+      params: [1],
+    });
+    await vi.waitFor(() => expect(networkService.buildContractCallTransaction).toHaveBeenCalled());
+    const shown = reviewed();
+    expectCallMatches(shown, builtCall());
+    expect(shown.op_type).toBe('circle_call');
+    expect(builtCall().opType).toBe('circle_call');
+    expect(networkService.getRecommendedFeeStrict).toHaveBeenCalledWith(
+      'circle_call',
+      expect.anything()
+    );
+  });
+
   it('signs the reviewed params as the message', async () => {
     void request('call_contract', { contract: C, method: 'lock', params: ['9007199254740993', 2] });
     await vi.waitFor(() => expect(networkService.buildContractCallTransaction).toHaveBeenCalled());
@@ -213,6 +254,23 @@ describe('send_contract_transaction_sequence', () => {
     steps.forEach((shown: any, i: number) => expectCallMatches(shown, builtCall(i)));
     expect(steps[1].message).toBe('[1, 99999999999999999999]');
     expect(steps[1].amount).toBe('250');
+  });
+
+  it('quotes each step at its own op and keeps circle_call on the step it signs', async () => {
+    vi.mocked(networkService.getRecommendedFeeStrict).mockClear();
+    const res = await request('send_contract_transaction_sequence', {
+      transactions: [
+        { contract: C, method: 'approve', params: [B, '1'] },
+        { contract: C, op_type: 'circle_call', method: 'trade', params: [1] },
+      ],
+    });
+    expect(res.success).toBe(true);
+    const steps = reviewed().transactions;
+    expect(steps.map((s: any) => s.op_type)).toEqual(['call', 'circle_call']);
+    expect(builtCall(0).opType).toBe('call');
+    expect(builtCall(1).opType).toBe('circle_call');
+    const ops = vi.mocked(networkService.getRecommendedFeeStrict).mock.calls.map((c) => c[0]);
+    expect(ops).toEqual(expect.arrayContaining(['call', 'circle_call']));
   });
 
   it('returns earlier receipts when the signing profile changes mid-sequence', async () => {
@@ -281,8 +339,28 @@ describe('the request normalizer', () => {
 
   it('needs a method for a call and a positive amount for a transfer', () => {
     expect(normalizeSiteTx({ to: B, op_type: 'call' })).toMatchObject({ ok: false });
+    expect(normalizeSiteTx({ to: B, op_type: 'circle_call' })).toMatchObject({ ok: false });
     expect(normalizeSiteTx({ to: B, amount: '0' })).toMatchObject({ ok: false });
     expect(normalizeSiteTx({ to: B, amount: '-1' })).toMatchObject({ ok: false });
     expect(normalizeSiteTx([{ to: B, amount: '1' }])).toMatchObject({ ok: true });
+  });
+
+  it('keeps circle_call when a site asks for it and defaults a call to call', () => {
+    expect(normalizeSiteTx({ to: C, op_type: 'circle_call', method: 'm' })).toMatchObject({
+      ok: true,
+      tx: { op_type: 'circle_call', method: 'm', message: '[]' },
+    });
+    expect(normalizeSiteCall({ contract: C, op_type: 'circle_call', method: 'm' })).toMatchObject({
+      ok: true,
+      tx: { op_type: 'circle_call' },
+    });
+    expect(normalizeSiteTx({ to: C, method: 'm' })).toMatchObject({
+      ok: true,
+      tx: { op_type: 'call' },
+    });
+    expect(normalizeSiteCall({ contract: C, method: 'm' })).toMatchObject({
+      ok: true,
+      tx: { op_type: 'call' },
+    });
   });
 });

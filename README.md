@@ -112,7 +112,7 @@ const { address } = await wallet.connect();
 
 Without the SDK, the extension exposes:
 
-- **Octra**: `window.octra`, an EIP-1193 style provider with `request({ method, params })` (`octra_requestAccounts`, `octra_sendTransaction`, `octra_signMessage`, `octra_callContract` and the private methods) and `on` / `removeListener`. It is ready when `octraWalletReady` fires. `window.wallet0xio` is the older method-per-call API.
+- **Octra**: `window.octra`, an EIP-1193 style provider with `request({ method, params })` (`octra_requestAccounts`, `octra_sendTransaction`, `octra_signMessage`, `octra_callContract` and the private methods) and `on` / `removeListener`. It is ready when `octraWalletReady` fires. `window.wallet0xio` is the older method-per-call API. A site write can set `op_type: 'circle_call'` to call a wasm circle.
 - **Presence**: dispatch `0xio:requestWallet` and listen for `0xio:announceWallet`, which carries `{ protocol, kind, version, name }` and never the address, network or lock state.
 - **EVM**: listen for `eip6963:announceProvider` and pick rdns `xyz.0xio.wallet`.
 

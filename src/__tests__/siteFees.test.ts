@@ -235,6 +235,26 @@ describe('site writes', () => {
     expect(txApprovalQueue.add).not.toHaveBeenCalled();
     expect(networkService.buildAndSignTransaction).not.toHaveBeenCalled();
   });
+
+  it('quote a circle call at the circle_call op', async () => {
+    fees.quote = CALL;
+    vi.mocked(networkService.getRecommendedFeeStrict).mockClear();
+    vi.mocked(networkService.buildContractCallTransaction).mockClear();
+    void request('send_transaction', {
+      contract: B,
+      op_type: 'circle_call',
+      method: 'trade',
+      params: [1],
+      ou: '5000',
+    });
+    await vi.waitFor(() => expect(networkService.buildContractCallTransaction).toHaveBeenCalled());
+    expect(vi.mocked(networkService.getRecommendedFeeStrict).mock.calls[0][0]).toBe('circle_call');
+    expect(shownParams().ou).toBe('5000');
+    expect(vi.mocked(networkService.buildContractCallTransaction).mock.calls[0][0]).toMatchObject({
+      opType: 'circle_call',
+      ou: '5000',
+    });
+  });
 });
 
 describe('claim_private_transfer from a site', () => {

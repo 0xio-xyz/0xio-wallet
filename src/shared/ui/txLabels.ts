@@ -107,7 +107,7 @@ export function octraCallView(
   t: Translate,
   args?: readonly unknown[] | null
 ): CallView | null {
-  if (tx.opType !== 'call' || !tx.to) return null;
+  if ((tx.opType !== 'call' && tx.opType !== 'circle_call') || !tx.to) return null;
   const known = knownOctraContract(network, tx.to);
   const title = callTitle(method, t, { swapVault: known?.swapVault, args });
   return {

@@ -37,7 +37,10 @@ const TxDetailScreen = () => {
 
   const [tokenMeta, setTokenMeta] = useState<{ contract: string; meta: TokenMeta } | null>(null);
   const isContractCall = Boolean(
-    tx && (tx.opType === 'call' || (tx.amount === 0 && tx.to && tx.message))
+    tx &&
+    (tx.opType === 'call' ||
+      tx.opType === 'circle_call' ||
+      (tx.amount === 0 && tx.to && tx.message))
   );
   const txNetwork = tx?.network || networkId;
   useEffect(() => {

@@ -75,6 +75,10 @@ describe('Octra call rows', () => {
     });
     expect(octraCallView(call({ to: OTHER }), undefined, 'devnet', t)?.title).toBe('Contract call');
     expect(octraCallView(call({ opType: 'transfer' }), 'lock', 'devnet', t)).toBeNull();
+    expect(octraCallView(call({ opType: 'circle_call' }), 'lock', 'devnet', t)).toMatchObject({
+      title: 'Swap',
+      contract: { address: VAULT, name: 'SwapVault' },
+    });
   });
 
   it('never names a contract after a token that looks like spam', () => {

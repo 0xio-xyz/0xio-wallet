@@ -101,7 +101,7 @@ const TransactionApprovalScreen = () => {
       setTxInfo(tx);
 
       const _p = Array.isArray(tx.params) ? (tx.params[0] ?? {}) : (tx.params ?? {});
-      if (_p.op_type === 'call' && _p.to) {
+      if ((_p.op_type === 'call' || _p.op_type === 'circle_call') && _p.to) {
         const rawM = _p.method || '';
         const parts = rawM.split('_');
         const baseName =
@@ -205,7 +205,7 @@ const TransactionApprovalScreen = () => {
 
   const _txParams = Array.isArray(txInfo.params) ? (txInfo.params[0] ?? {}) : (txInfo.params ?? {});
   // Writes arrive normalized by the worker: these fields are what it signs.
-  const isContractCall = _txParams.op_type === 'call';
+  const isContractCall = _txParams.op_type === 'call' || _txParams.op_type === 'circle_call';
   const PRIVATE_METHODS = new Set([
     'send_private_transfer',
     'claim_private_transfer',

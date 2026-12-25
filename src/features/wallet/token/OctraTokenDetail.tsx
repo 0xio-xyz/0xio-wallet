@@ -102,7 +102,7 @@ const OctraTokenDetail = ({
         .filter(
           (tx) =>
             tx.token_transfer?.contract_address?.toLowerCase() === addr ||
-            (tx.opType === 'call' && tx.to?.toLowerCase() === addr)
+            ((tx.opType === 'call' || tx.opType === 'circle_call') && tx.to?.toLowerCase() === addr)
         )
         .slice(0, 10);
     }

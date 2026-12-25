@@ -1084,7 +1084,8 @@ export class RequestLifecycle {
     rec.confirmed = [...confirmed];
     rec.opTypes = [...opTypes];
     const contract =
-      RECEIPT_METHODS.has(rec.method) || [...opTypes].some((t) => t === 'call' || t === 'deploy');
+      RECEIPT_METHODS.has(rec.method) ||
+      [...opTypes].some((t) => t === 'call' || t === 'circle_call' || t === 'deploy');
     const extra: Partial<LifecycleRecord> = { ...(epoch !== undefined ? { epoch } : {}) };
     if (!contract) {
       extra.receipt = null;

@@ -22,6 +22,7 @@ export interface FeeQuote {
 export type FeeOpType =
   | 'standard'
   | 'call'
+  | 'circle_call'
   | 'stealth'
   | 'claim'
   | 'deploy'
@@ -29,10 +30,17 @@ export type FeeOpType =
   | 'decrypt'
   | 'key_switch';
 
-export type SiteFeeOp = Extract<FeeOpType, 'standard' | 'call' | 'stealth' | 'claim' | 'deploy'>;
+export type SiteFeeOp = Extract<
+  FeeOpType,
+  'standard' | 'call' | 'circle_call' | 'stealth' | 'claim' | 'deploy'
+>;
 
 export const feeOpType = (isPrivate: boolean, isToken: boolean): FeeOpType =>
   isPrivate ? 'stealth' : isToken ? 'call' : 'standard';
+
+/** The fee op a site transaction is quoted at: its own op, else standard. */
+export const siteTxFeeOp = (op: string | undefined): SiteFeeOp =>
+  op === 'circle_call' ? 'circle_call' : op === 'call' ? 'call' : 'standard';
 
 /** Per-op fee floors in raw OU, the webcli's: the node refuses less. */
 export const FEE_FLOORS: Readonly<Record<string, number>> = {

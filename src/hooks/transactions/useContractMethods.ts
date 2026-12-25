@@ -81,7 +81,7 @@ export function useContractMethods(
       for (let pass = 0; pass < MAX_PASSES && !cancelled; pass++) {
         const now = Date.now();
         const missing = transactions
-          .filter((tx) => tx.opType === 'call' && tx.hash)
+          .filter((tx) => (tx.opType === 'call' || tx.opType === 'circle_call') && tx.hash)
           .map((tx) => ({ net: tx.network || fallbackNetwork, hash: tx.hash }))
           .filter(({ net, hash }) => {
             const key = methodKey(net, hash);
