@@ -1,4 +1,4 @@
-# PVAC compatibility in 3.0.7
+# PVAC compatibility in 3.0.8
 
 This change targets [WebCLI 8788a535](https://github.com/octra-labs/webcli/commit/8788a535dee2b717ce99fd54def45c2f137bb197).
 

@@ -16,7 +16,7 @@
 
 Non-custodial browser wallet for the Octra Network with PVAC-HFHE privacy: encrypted balances, stealth transfers and range proofs, all computed on your device, plus EVM accounts from the same recovery phrase.
 
-- **Version:** 3.0.7
+- **Version:** 3.0.8
 - **Platform:** Chromium 111+ and Firefox 140+ (Android 142+) on Manifest V3
 - **License:** [MIT](LICENSE)
 - **Copyright:** (C) 2025-2026 0xio Labs

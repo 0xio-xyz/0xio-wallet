@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "0xio Wallet",
-  "version": "3.0.7",
+  "version": "3.0.8",
   "description": "Private wallet for Octra Network with EVM support",
   "minimum_chrome_version": "111",
   "permissions": [
