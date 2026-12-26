@@ -16,6 +16,7 @@
 ### Changed
 
 - Fee policy lives in one module: op names, floors, limits, quote parsing, site fee choice and the reviewed fee check.
+- Dev dependencies updated to clear npm audit: vite 6.4.6, node-gyp 13.2.0, glob 14.0.9, node-html-parser 9.0.23. Firefox tooling runs web-ext 10.10.0 through npx.
 
 ## v3.0.7 - 2026-12-19
 
